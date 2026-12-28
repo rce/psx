@@ -10,6 +10,7 @@ const MOTIF_STEPS: usize = 32;
 const MOTIF_BARS: usize = MOTIF_STEPS / STEPS_PER_BAR;
 const MOTIFS_PER_PHRASE: usize = 4;
 const MELODY_SEED: u64 = 0x3E0;
+const BASS_FILL_START: usize = 28;
 const TONIC_DEGREE: i32 = 5;
 const RESTING_DEGREES: &[i32] = &[TONIC_DEGREE, 6, 7, 8];
 const MAX_DEGREES_PER_NOTE: i32 = 2;
@@ -52,7 +53,7 @@ impl Composer {
             self.track = Track::compose(&mut self.rng, &mut self.melody_rng);
             self.step = 0;
         }
-        let now = self.position();
+        let now = self.position_at(self.step).expect("track restarts at its end");
         if now.step_in_bar == 0 && now.bar_in_section == 0 && now.bar > 0 {
             self.track.vary_break(&mut self.rng);
         }
@@ -179,17 +180,37 @@ impl Composer {
         if !now.section.bass {
             return;
         }
-        let pattern_step = now.step % MOTIF_STEPS;
-        let Some(&(_, interval, length)) = self.track.bassline.iter().find(|&&(s, _, _)| s == pattern_step) else {
+        let Some((pitch, length)) = self.bass_note(now) else {
             return;
         };
-        let root = fold_into_octave(self.track.key + self.chord(now).root, 29);
         let gate = self.steps(length) * 9 / 10;
-        let note = Note { attack_seconds: 0.006, release_seconds: 0.07, ..Note::new(Instrument::Sub, (root + interval) as f32, 0.31, gate) };
+        let note = Note { attack_seconds: 0.006, release_seconds: 0.07, ..Note::new(Instrument::Sub, pitch as f32, 0.31, gate) };
         spu.play(note, bank);
         if self.track.reese {
             spu.play(Note { instrument: Instrument::Reese, volume: 0.13, pan: 0.1, reverb: 0.1, ..note }, bank);
         }
+    }
+
+    fn bass_note(&self, now: Position) -> Option<(i32, usize)> {
+        let step = now.step % MOTIF_STEPS;
+        let root = self.bass_root(now);
+        let ends_phrase = now.motif_in_phrase() == MOTIFS_PER_PHRASE - 1;
+        if ends_phrase && step == BASS_FILL_START {
+            return Some((root + 7, 2));
+        }
+        if ends_phrase && step == BASS_FILL_START + 2 {
+            let next_root = self.position_at(now.step + 2).map_or(root, |next| self.bass_root(next));
+            let approach = if self.track.style == Style::Smooth { -1 } else { 7 };
+            return Some((next_root + approach, 2));
+        }
+        let pattern_end = if ends_phrase { BASS_FILL_START } else { MOTIF_STEPS };
+        let bassline = self.phrase.basslines[now.motif_in_phrase()];
+        let &(start, interval, length) = bassline.iter().find(|&&(start, _, _)| start == step && start < pattern_end)?;
+        Some((root + interval, length.min(pattern_end - start)))
+    }
+
+    fn bass_root(&self, now: Position) -> i32 {
+        fold_into_octave(self.track.key + self.chord(now).root, 29)
     }
 
     fn play_lead(&mut self, now: Position, spu: &mut Spu, bank: &Bank) {
@@ -293,16 +314,16 @@ impl Composer {
         }
     }
 
-    fn position(&self) -> Position {
-        let bar = self.step / STEPS_PER_BAR;
+    fn position_at(&self, step: usize) -> Option<Position> {
+        let bar = step / STEPS_PER_BAR;
         let mut section_start = 0;
         for &section in &self.track.sections {
             if bar < section_start + section.bars {
-                return Position { step: self.step, step_in_bar: self.step % STEPS_PER_BAR, bar, bar_in_section: bar - section_start, section };
+                return Some(Position { step, step_in_bar: step % STEPS_PER_BAR, bar, bar_in_section: bar - section_start, section });
             }
             section_start += section.bars;
         }
-        unreachable!("play_step restarts the track at its end")
+        None
     }
 
     fn is_chord_change(&self, now: Position) -> bool {
@@ -348,7 +369,7 @@ struct Track {
     break_sample: Instrument,
     chops: [[Chop; EIGHTHS_PER_BAR]; PHRASE_BARS],
     kicks: &'static [usize],
-    bassline: &'static [(usize, i32, usize)],
+    bassline: Bassline,
     reese: bool,
     comping: &'static [(usize, usize)],
     arpeggio: &'static [usize],
@@ -374,7 +395,7 @@ impl Track {
             break_sample: rng.pick(&[Instrument::BreakA, Instrument::BreakB]),
             chops: [[Chop::PLAIN; EIGHTHS_PER_BAR]; PHRASE_BARS],
             kicks: rng.pick(KICK_PATTERNS),
-            bassline: rng.pick(if atmospheric { ATMOSPHERIC_BASSLINES } else { SMOOTH_BASSLINES }),
+            bassline: rng.pick(basslines_for(style)),
             reese: atmospheric && rng.chance(0.5),
             comping: rng.pick(COMPING_PATTERNS),
             arpeggio: rng.pick(ARPEGGIO_PATTERNS),
@@ -438,7 +459,10 @@ fn add_phrase_end_roll(rng: &mut Rng, chops: &mut [Chop; EIGHTHS_PER_BAR]) {
     }
 }
 
+type Bassline = &'static [(usize, i32, usize)];
+
 struct Phrase {
+    basslines: [Bassline; MOTIFS_PER_PHRASE],
     motifs: [Motif; MOTIFS_PER_PHRASE],
     arpeggios: [Arpeggio; MOTIFS_PER_PHRASE],
     comping: [&'static [(usize, usize)]; MOTIFS_PER_PHRASE],
@@ -448,7 +472,13 @@ impl Phrase {
     fn compose(rng: &mut Rng, track: &Track) -> Self {
         let form = rng.pick(PHRASE_FORMS);
         let home_arpeggio = Arpeggio { rhythm: track.arpeggio, ..Arpeggio::random(rng) };
+        let other_bassline = rng.pick(basslines_for(track.style));
         Phrase {
+            basslines: rng.pick(&[
+                [track.bassline, track.bassline, other_bassline, track.bassline],
+                [track.bassline, other_bassline, track.bassline, other_bassline],
+                [track.bassline, track.bassline, track.bassline, other_bassline],
+            ]),
             motifs: form.map(|role| compose_role(rng, role, track)),
             arpeggios: [home_arpeggio, Arpeggio::random(rng), home_arpeggio.reordered(rng), Arpeggio::random(rng)],
             comping: [track.comping, rng.pick(COMPING_PATTERNS), track.comping, rng.pick(COMPING_PATTERNS)],
@@ -640,14 +670,21 @@ const SMOOTH_PROGRESSIONS: &[&[Chord]] = &[
     &[chord(8, MAJ9), chord(10, DOM13), chord(7, MIN11), chord(0, MIN9)],
 ];
 
-const ATMOSPHERIC_BASSLINES: &[&[(usize, i32, usize)]] = &[
+fn basslines_for(style: Style) -> &'static [Bassline] {
+    match style {
+        Style::Atmospheric => ATMOSPHERIC_BASSLINES,
+        Style::Smooth => SMOOTH_BASSLINES,
+    }
+}
+
+const ATMOSPHERIC_BASSLINES: &[Bassline] = &[
     &[(0, 0, 10), (14, 0, 2), (16, 0, 8), (26, 7, 5)],
     &[(0, 0, 6), (6, 0, 4), (16, 0, 6), (22, 12, 3), (28, 7, 4)],
     &[(0, 0, 14), (20, 0, 6), (27, 0, 4)],
     &[(0, 0, 3), (3, 0, 7), (16, 0, 3), (19, 0, 5), (26, 7, 2), (28, 12, 3)],
 ];
 
-const SMOOTH_BASSLINES: &[&[(usize, i32, usize)]] = &[
+const SMOOTH_BASSLINES: &[Bassline] = &[
     &[(0, 0, 3), (3, 0, 2), (6, 7, 2), (10, 0, 3), (14, 12, 2), (16, 0, 3), (19, 0, 2), (22, 12, 2), (26, 7, 3), (30, 0, 2)],
     &[(0, 0, 4), (6, 12, 1), (7, 0, 3), (12, 7, 3), (16, 0, 4), (22, 0, 2), (24, 7, 2), (27, 12, 3)],
     &[(0, 0, 5), (7, 0, 2), (10, 7, 4), (16, 0, 5), (23, 0, 2), (26, 12, 2), (28, 7, 3)],
