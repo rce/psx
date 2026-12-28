@@ -10,18 +10,18 @@ use crate::geometry::{Vertex, quad};
 use crate::renderer::{Mesh, Renderer, Shading, Texture};
 use crate::text::{font_atlas, layout_centred};
 
-pub const EMBLEM_COMPLETE: f32 = 3.6;
-pub const LOGO_APPEARS: f32 = 6.9;
-pub const LOGO_SETTLES: f32 = 8.6;
+pub const EMBLEM_COMPLETE: f32 = 3.3;
+pub const LOGO_APPEARS: f32 = 7.6;
+pub const LOGO_SETTLES: f32 = 9.3;
 
 const DAYLIGHT_BEGINS: f32 = 0.3;
-const SHARDS_BEGIN: f32 = 0.9;
-const SHARD_FLIGHT: f32 = 1.7;
-const EMBLEM_CAPTION: f32 = 3.8;
-const DAYLIGHT_ENDS: f32 = 6.0;
-const LOGO_CAPTION: f32 = 8.4;
-const LOGO_LEAVES: f32 = 10.6;
-const INTRO_ENDS: f32 = 11.1;
+const SHARDS_BEGIN: f32 = 0.7;
+const SHARD_FLIGHT: f32 = 1.6;
+const EMBLEM_CAPTION: f32 = 3.7;
+const DAYLIGHT_ENDS: f32 = 6.6;
+const LOGO_CAPTION: f32 = 9.1;
+const LOGO_LEAVES: f32 = 11.6;
+const INTRO_ENDS: f32 = 12.1;
 const SKIPPED_FADE: f32 = 0.25;
 
 const DAYLIGHT: Vec3 = Vec3::new(0.80, 0.80, 0.82);
