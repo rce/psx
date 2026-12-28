@@ -5,11 +5,13 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 
 use crate::artwork::{accent_colour, shrink, shrink_disc};
+use crate::copy_protection::has_libcrypt;
 use crate::disc_image::read_serial;
 use crate::metadata::Metadata;
-use crate::naming::{game_key, title_key};
+use crate::naming::{disc_number, game_key, title_key};
 use crate::{Artwork, Result, create_library_dirs, find_artwork, game_row, write_game_list};
 
+const GAMES_DIR_FROM_PLAYLIST: &str = "../../games";
 const ACCENT_WITHOUT_ARTWORK: [u8; 3] = [190, 120, 60];
 
 pub fn print_serials(games_dir: &Path) -> Result<()> {
@@ -34,27 +36,61 @@ pub fn import(
     let artwork = ArtworkByTitle::new(find_artwork(artwork_dir)?);
     let discs = find_disc_images(games_dir)?
         .par_iter()
-        .map(|path| identify(path, &metadata))
+        .map(|path| identify(path, games_dir, &metadata))
         .collect();
 
     create_library_dirs(output_dir)?;
-    let imported = first_disc_per_game(discs)
+    for region in [Region::Pal, Region::Ntsc] {
+        fs::create_dir_all(output_dir.join(region.playlist_dir()))?;
+    }
+    let imported = group_into_games(discs)
         .par_iter()
-        .map(|disc| {
-            import_game(disc, covers_dir, &artwork, &metadata, output_dir)
-                .map_err(|error| format!("{}: {error}", disc.name).into())
+        .map(|discs| {
+            let row = import_game(&discs[0], covers_dir, &artwork, &metadata, output_dir)
+                .map_err(|error| format!("{}: {error}", discs[0].name))?;
+            Ok(format!("{row}\t{}", write_playlist(discs, output_dir)?))
         })
         .collect();
     write_game_list(imported, output_dir)
 }
 
 struct GameDisc {
+    path: PathBuf,
     file_name: String,
     serial: Option<String>,
     name: String,
 }
 
-fn identify(path: &Path, metadata: &Metadata) -> GameDisc {
+impl GameDisc {
+    fn number(&self) -> u32 {
+        disc_number(&self.name)
+            .or_else(|| disc_number(&self.file_name))
+            .unwrap_or(1)
+    }
+
+    fn region(&self) -> Region {
+        match &self.serial {
+            Some(serial) if serial.starts_with("SLE") || serial.starts_with("SCE") => Region::Pal,
+            _ => Region::Ntsc,
+        }
+    }
+}
+
+enum Region {
+    Pal,
+    Ntsc,
+}
+
+impl Region {
+    fn playlist_dir(&self) -> &'static str {
+        match self {
+            Region::Pal => "playlists/pal",
+            Region::Ntsc => "playlists/ntsc",
+        }
+    }
+}
+
+fn identify(path: &Path, games_dir: &Path, metadata: &Metadata) -> GameDisc {
     let file_name = path
         .file_stem()
         .unwrap_or_default()
@@ -64,23 +100,44 @@ fn identify(path: &Path, metadata: &Metadata) -> GameDisc {
         eprintln!("Failed to read {}: {error}", path.display());
         None
     });
+    if serial.as_deref().is_some_and(has_libcrypt) && !path.with_extension("sbi").exists() {
+        eprintln!("{file_name} is copy-protected and may not run without {file_name}.sbi");
+    }
     let known_name = serial
         .as_deref()
         .and_then(|serial| metadata.name_of(serial));
     GameDisc {
+        path: path.strip_prefix(games_dir).unwrap_or(path).to_path_buf(),
         name: known_name.unwrap_or(&file_name).to_string(),
         serial,
         file_name,
     }
 }
 
-fn first_disc_per_game(mut discs: Vec<GameDisc>) -> Vec<GameDisc> {
-    discs.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut games = BTreeMap::new();
+fn group_into_games(mut discs: Vec<GameDisc>) -> Vec<Vec<GameDisc>> {
+    discs.sort_by_cached_key(|disc| (disc.number(), disc.serial.clone(), disc.path.clone()));
+    let mut releases_seen: HashMap<(String, u32), usize> = HashMap::new();
+    let mut games: BTreeMap<(String, usize), Vec<GameDisc>> = BTreeMap::new();
     for disc in discs {
-        games.entry(game_key(&disc.name)).or_insert(disc);
+        let game = game_key(&disc.name);
+        let release = releases_seen
+            .entry((game.clone(), disc.number()))
+            .or_default();
+        games.entry((game, *release)).or_default().push(disc);
+        *release += 1;
     }
     games.into_values().collect()
+}
+
+fn write_playlist(discs: &[GameDisc], output_dir: &Path) -> Result<String> {
+    let first = &discs[0];
+    let playlist = format!("{}/{}.m3u", first.region().playlist_dir(), first.file_name);
+    let entries: String = discs
+        .iter()
+        .map(|disc| format!("{GAMES_DIR_FROM_PLAYLIST}/{}\n", disc.path.display()))
+        .collect();
+    fs::write(output_dir.join(&playlist), entries)?;
+    Ok(playlist)
 }
 
 fn import_game(
@@ -185,27 +242,48 @@ mod tests {
         }
     }
 
-    fn disc(name: &str) -> GameDisc {
+    fn disc(name: &str, serial: &str) -> GameDisc {
         GameDisc {
+            path: PathBuf::from(format!("{name}.chd")),
             file_name: name.to_string(),
-            serial: None,
+            serial: Some(serial.to_string()),
             name: name.to_string(),
         }
     }
 
+    fn serials_by_game(discs: Vec<GameDisc>) -> Vec<Vec<String>> {
+        group_into_games(discs)
+            .into_iter()
+            .map(|game| game.into_iter().filter_map(|disc| disc.serial).collect())
+            .collect()
+    }
+
     #[test]
     fn several_discs_become_one_game() {
-        let games = first_disc_per_game(vec![
-            disc("Final Fluffasy VII (Europe) (Disc 2 of 3)"),
-            disc("Final Fluffasy VII (Europe) (Disc 1 of 3)"),
-            disc("Tomb Clawer (Europe)"),
+        let games = serials_by_game(vec![
+            disc("Final Fluffasy VII (Europe) (Disc 2 of 3)", "SCES-10867"),
+            disc("Tomb Clawer (Europe)", "SLES-00718"),
+            disc("Final Fluffasy VII (Europe) (Disc 1 of 3)", "SCES-00867"),
         ]);
-        let names: Vec<_> = games.iter().map(|game| game.name.as_str()).collect();
         assert_eq!(
-            names,
+            games,
+            [vec!["SCES-00867", "SCES-10867"], vec!["SLES-00718"]]
+        );
+    }
+
+    #[test]
+    fn releases_in_other_languages_stay_separate() {
+        let games = serials_by_game(vec![
+            disc("Final Fluffasy VII (Europe) (Disc 1 of 2)", "SCES-00868"),
+            disc("Final Fluffasy VII (Europe) (Disc 1 of 2)", "SCES-00867"),
+            disc("Final Fluffasy VII (Europe) (Disc 2 of 2)", "SCES-10867"),
+            disc("Final Fluffasy VII (Europe) (Disc 2 of 2)", "SCES-10868"),
+        ]);
+        assert_eq!(
+            games,
             [
-                "Final Fluffasy VII (Europe) (Disc 1 of 3)",
-                "Tomb Clawer (Europe)"
+                vec!["SCES-00867", "SCES-10867"],
+                vec!["SCES-00868", "SCES-10868"]
             ]
         );
     }

@@ -16,6 +16,8 @@ use crate::renderer::{Mesh, Renderer, Shading, Texture};
 use crate::search::{Search, SearchEdit};
 use crate::text::{GLYPH_SIZE, fit_title, font_atlas, layout_centred, layout_from};
 
+pub const LEAVING_TIME: Duration = Duration::from_millis(500);
+
 const ENTRANCE_SECONDS: f32 = 1.6;
 const ENTRANCE_SPIN: f32 = -4.0;
 const LABELS_APPEAR: f32 = 0.6;
@@ -42,6 +44,7 @@ pub struct LibraryScreen {
     backdrop_colour: Vec3,
     seconds: f32,
     entrance: f32,
+    leaving: bool,
     loader: ArtworkLoader,
     wanted_artwork: Vec<usize>,
     artwork: HashMap<usize, ArtworkTextures>,
@@ -61,6 +64,7 @@ impl LibraryScreen {
             backdrop_colour: Vec3::ZERO,
             seconds: 0.0,
             entrance: 1.0,
+            leaving: false,
             loader: ArtworkLoader::start(&games),
             wanted_artwork: Vec::new(),
             artwork: HashMap::new(),
@@ -77,6 +81,22 @@ impl LibraryScreen {
 
     pub fn enter(&mut self) {
         self.entrance = 0.0;
+    }
+
+    pub fn has_entered(&self) -> bool {
+        self.entrance >= LABELS_APPEAR
+    }
+
+    pub fn leave(&mut self) {
+        self.leaving = true;
+    }
+
+    pub fn select(&mut self, game: usize) {
+        self.show(Some(game));
+    }
+
+    pub fn selected(&self) -> usize {
+        self.carousel.selected()
     }
 
     pub fn navigate(&mut self, navigation: Navigation) {
@@ -117,8 +137,11 @@ impl LibraryScreen {
                     }
                 }
             }
-            SearchEdit::Accept => self.search = None,
         }
+    }
+
+    pub fn accept_search(&mut self) -> bool {
+        self.search.take().is_some()
     }
 
     pub fn cancel_search(&mut self) -> bool {
@@ -144,7 +167,12 @@ impl LibraryScreen {
 
     pub fn update(&mut self, elapsed: Duration) {
         self.seconds += elapsed.as_secs_f32();
-        self.entrance = (self.entrance + elapsed.as_secs_f32() / ENTRANCE_SECONDS).min(1.0);
+        let entrance_speed = if self.leaving {
+            -1.0 / LEAVING_TIME.as_secs_f32()
+        } else {
+            1.0 / ENTRANCE_SECONDS
+        };
+        self.entrance = (self.entrance + elapsed.as_secs_f32() * entrance_speed).clamp(0.0, 1.0);
         self.carousel.update(elapsed);
         for textures in self.artwork.values_mut() {
             textures.shown_for += elapsed.as_secs_f32();
@@ -161,7 +189,7 @@ impl LibraryScreen {
         renderer.clear_depth();
         self.draw_carousel(renderer);
         renderer.clear_depth();
-        if self.entrance >= LABELS_APPEAR {
+        if self.has_entered() {
             self.draw_labels(renderer);
         }
         Ok(())

@@ -22,6 +22,19 @@ Run the last step again after adding games. The launcher then shows your games
 instead of the test library. To see the test library, start the launcher with
 `GAME_LIBRARY="$PWD/test-library" ./scripts/run-library.sh`.
 
+Some European games are copy-protected and need the disc's `.sbi` file next to
+the CHD, with the same name. The import lists the games that lack one.
+
+## Playing
+
+Games can be played on the Pi. Press Cross or Start in the menu to play.
+
+- Start + Select: back to the menu
+- Select + Down: emulator menu, for example to change discs under Disc Control
+
+The emulator has a built-in BIOS replacement. Some games need the real one: put
+a dump from your console in `bios/`, such as `scph5502.bin`, and deploy again.
+
 ## Installing on a Raspberry Pi 3
 
 1. Write Raspberry Pi OS Lite (64-bit) to an SD card with Raspberry Pi Imager.
@@ -29,4 +42,5 @@ instead of the test library. To see the test library, start the launcher with
 2. Start the Pi and run `./scripts/deploy-to-pi.sh <user>@<pi address>`.
 3. Restart the Pi.
 
-Run the same command again to update the launcher.
+Run the same command again to update the launcher and the games. Games removed
+from `rom/` are also removed from the Pi, but their saves are kept.

@@ -11,6 +11,7 @@ function main {
   if [[ -f "$GAME_LIBRARY_DIR/games.tsv" ]]; then
     export GAME_LIBRARY="$GAME_LIBRARY_DIR"
   fi
+  export START_GAME_COMMAND="/opt/psx/start-game.sh"
   exec /opt/psx/launcher
 }
 

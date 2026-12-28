@@ -16,6 +16,7 @@ readonly PACKAGES=(
   libgl1-mesa-dri
   libgles2
   libsdl2-2.0-0
+  retroarch
   rsync
 )
 readonly QUIET_BOOT_ARGUMENTS=(
@@ -34,6 +35,8 @@ function main {
   install_packages
   create_launcher_user
   install_launcher
+  install_emulator
+  create_games_directory
   configure_firmware
   hide_boot_messages
   enable_launcher
@@ -70,8 +73,26 @@ function install_launcher {
   install --mode 0755 "$SOURCE_DIR/start-launcher.sh" "$INSTALL_DIR/start-launcher.sh"
   install --mode 0644 "$SOURCE_DIR/psx-launcher.service" /etc/systemd/system/psx-launcher.service
   if [[ -d "$SOURCE_DIR/library" ]]; then
-    rsync --recursive --times --delete --chmod=D755,F644 "$SOURCE_DIR/library/" "$INSTALL_DIR/library/"
+    rsync --recursive --times --delete --exclude /games --chmod=D755,F644 "$SOURCE_DIR/library/" "$INSTALL_DIR/library/"
   fi
+}
+
+function install_emulator {
+  info "Installing emulator"
+  install --mode 0755 "$SOURCE_DIR/start-game.sh" "$INSTALL_DIR/start-game.sh"
+  install --mode 0644 "$SOURCE_DIR/retroarch.cfg" "$INSTALL_DIR/retroarch.cfg"
+  install --mode 0644 "$SOURCE_DIR/pcsx_rearmed_libretro.so" "$INSTALL_DIR/pcsx_rearmed_libretro.so"
+  install -D --mode 0644 "$SOURCE_DIR/PCSX-ReARMed.rmp" "$INSTALL_DIR/remaps/PCSX-ReARMed/PCSX-ReARMed.rmp"
+  mkdir -p "$INSTALL_DIR/bios"
+  if [[ -d "$SOURCE_DIR/bios" ]]; then
+    rsync --recursive --times --chmod=D755,F644 "$SOURCE_DIR/bios/" "$INSTALL_DIR/bios/"
+  fi
+}
+
+function create_games_directory {
+  install -d --mode 0755 --owner "${SUDO_USER:-root}" "$INSTALL_DIR/games"
+  mkdir -p "$INSTALL_DIR/library"
+  ln -sfn ../games "$INSTALL_DIR/library/games"
 }
 
 function configure_firmware {

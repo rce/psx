@@ -20,6 +20,7 @@ function main {
   cd "$repo/importer"
   cargo build --release
   fetch_covers "$games_dir"
+  ln -sfn "$games_dir" "$repo/game-library/games"
   run_importer own-games "$games_dir" "$COVER_DIR" "$ARTWORK_DIR" "$METADATA_FILE" "$repo/game-library"
 }
 

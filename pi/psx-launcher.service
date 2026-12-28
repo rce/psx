@@ -22,6 +22,8 @@ RuntimeDirectory=psx
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
 CacheDirectory=psx
+StateDirectory=psx
+Environment=HOME=/var/lib/psx
 Environment=XDG_CACHE_HOME=/var/cache/psx
 Environment=XDG_RUNTIME_DIR=/run/psx
 Environment=INTRO_PLAYED_MARKER=/run/psx/intro-played

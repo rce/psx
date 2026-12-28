@@ -24,6 +24,13 @@ pub fn title_key(name: &str) -> String {
     letters_and_digits(split_tags(name).0)
 }
 
+pub fn disc_number(name: &str) -> Option<u32> {
+    split_tags(name).1.into_iter().find_map(|tag| {
+        let number = tag.strip_prefix("Disc ")?.split(' ').next()?;
+        number.parse().ok()
+    })
+}
+
 fn split_tags(name: &str) -> (&str, Vec<&str>) {
     let (title, tags) = name.split_once(" (").unwrap_or((name, ""));
     let tags = tags
@@ -98,6 +105,13 @@ mod tests {
             game_key("Purrsona (USA) (Disc 2) (Rev 1)")
         );
         assert_ne!(game_key("Purrsona (USA)"), game_key("Purrsona 2 (USA)"));
+    }
+
+    #[test]
+    fn disc_numbers_come_from_the_tags() {
+        assert_eq!(disc_number("Purrsona (Europe) (Disc 2)"), Some(2));
+        assert_eq!(disc_number("Purrsona (Europe) (Disc 3 of 4)"), Some(3));
+        assert_eq!(disc_number("Purrsona 2 (Europe)"), None);
     }
 
     #[test]

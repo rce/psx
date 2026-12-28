@@ -1,4 +1,5 @@
 mod artwork;
+mod copy_protection;
 mod disc_image;
 mod metadata;
 mod naming;
@@ -85,7 +86,10 @@ fn write_game_list(imported: Vec<Result<String>>, output_dir: &Path) -> Result<(
     rows.sort_by_key(|row| row.to_lowercase());
     fs::write(output_dir.join("games.tsv"), rows.join("\n") + "\n")?;
 
-    let without_details = rows.iter().filter(|row| row.contains("\t\t")).count();
+    let without_details = rows
+        .iter()
+        .filter(|row| row.split('\t').skip(1).take(2).any(str::is_empty))
+        .count();
     println!(
         "Imported {} games, {} skipped, {without_details} without year or genre",
         rows.len(),

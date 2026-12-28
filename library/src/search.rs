@@ -5,7 +5,6 @@ const LONGEST_QUERY: usize = 24;
 pub enum SearchEdit {
     Type(String),
     Erase,
-    Accept,
 }
 
 pub struct Search {

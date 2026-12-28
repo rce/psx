@@ -16,6 +16,7 @@ pub struct Game {
     pub genre: String,
     pub accent: Vec3,
     pub artwork: Artwork,
+    pub playlist: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -146,8 +147,14 @@ pub fn initial(title: &str) -> char {
 }
 
 fn parse_game(row: &str, library_dir: &Path) -> Option<Game> {
-    let [title, year, genre, accent, image_file] =
-        row.split('\t').collect::<Vec<_>>().try_into().ok()?;
+    let columns: Vec<_> = row.split('\t').collect();
+    let (details, playlist) = columns.split_first_chunk()?;
+    let [title, year, genre, accent, image_file] = *details;
+    let playlist = match playlist {
+        [] => None,
+        [playlist] => Some(library_dir.join(playlist)),
+        _ => return None,
+    };
     let accent = parse_colour(accent)?;
     let artwork = if image_file.is_empty() {
         Artwork::Drawn(cat_for(title, accent))
@@ -163,6 +170,7 @@ fn parse_game(row: &str, library_dir: &Path) -> Option<Game> {
         genre: genre.to_string(),
         accent,
         artwork,
+        playlist,
     })
 }
 
@@ -203,6 +211,7 @@ fn cat_game(
             accent,
             pattern,
         }),
+        playlist: None,
     }
 }
 
@@ -257,6 +266,16 @@ mod tests {
             artwork("Meow\t\t\tff8000\tcat.png"),
             Artwork::Files { .. }
         ));
+    }
+
+    #[test]
+    fn only_games_with_a_playlist_can_be_played() {
+        let playlist = |row| parse_game(row, Path::new("/cats")).unwrap().playlist;
+        assert_eq!(playlist("Meow\t1998\tRPG\tff8000\tcat.png"), None);
+        assert_eq!(
+            playlist("Meow\t1998\tRPG\tff8000\tcat.png\tplaylists/pal/Meow.m3u"),
+            Some(PathBuf::from("/cats/playlists/pal/Meow.m3u"))
+        );
     }
 
     #[test]

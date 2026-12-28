@@ -28,6 +28,7 @@ pub struct Input {
     quit: bool,
     button_pressed: bool,
     back_pressed: bool,
+    play_pressed: bool,
     search_edits: Vec<SearchEdit>,
 }
 
@@ -41,6 +42,7 @@ impl Input {
             quit: false,
             button_pressed: false,
             back_pressed: false,
+            play_pressed: false,
             search_edits: Vec::new(),
         }
     }
@@ -55,6 +57,10 @@ impl Input {
 
     pub fn take_back_press(&mut self) -> bool {
         std::mem::take(&mut self.back_pressed)
+    }
+
+    pub fn take_play_press(&mut self) -> bool {
+        std::mem::take(&mut self.play_pressed)
     }
 
     pub fn take_search_edits(&mut self) -> Vec<SearchEdit> {
@@ -85,7 +91,11 @@ impl Input {
                 keycode: Some(Keycode::Return | Keycode::KpEnter),
                 repeat: false,
                 ..
-            } => self.search_edits.push(SearchEdit::Accept),
+            }
+            | Event::ControllerButtonDown {
+                button: Button::A | Button::Start,
+                ..
+            } => self.play_pressed = true,
             Event::TextInput { ref text, .. } => {
                 self.search_edits.push(SearchEdit::Type(text.clone()));
             }
