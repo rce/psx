@@ -28,6 +28,7 @@ input_remapping_directory = "$REMAPS_DIR"
 video_driver = "metal"
 video_fullscreen = "false"
 audio_driver = "coreaudio"
+vrr_runloop_enable = "true"
 CONFIG
 }
 
