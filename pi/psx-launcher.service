@@ -1,0 +1,32 @@
+[Unit]
+Description=PSX game library
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+StartLimitIntervalSec=0
+
+[Service]
+User=psx
+SupplementaryGroups=audio input render tty video
+ExecStart=/opt/psx/start-launcher.sh
+Restart=always
+RestartSec=500ms
+
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVTDisallocate=yes
+StandardInput=tty-force
+StandardOutput=journal
+StandardError=journal
+
+RuntimeDirectory=psx
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+CacheDirectory=psx
+Environment=XDG_CACHE_HOME=/var/cache/psx
+Environment=XDG_RUNTIME_DIR=/run/psx
+Environment=INTRO_PLAYED_MARKER=/run/psx/intro-played
+Environment=SDL_VIDEODRIVER=kmsdrm
+Environment=SDL_AUDIODRIVER=alsa
+
+[Install]
+WantedBy=multi-user.target
