@@ -10,6 +10,9 @@ const MOTIF_STEPS: usize = 32;
 const MOTIF_BARS: usize = MOTIF_STEPS / STEPS_PER_BAR;
 const MOTIFS_PER_PHRASE: usize = 4;
 const MELODY_SEED: u64 = 0x3E0;
+const TONIC_DEGREE: i32 = 5;
+const RESTING_DEGREES: &[i32] = &[TONIC_DEGREE, 6, 7, 8];
+const MAX_DEGREES_PER_NOTE: i32 = 2;
 const MINOR_PENTATONIC: [i32; 5] = [0, 3, 5, 7, 10];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -193,15 +196,23 @@ impl Composer {
         if !now.section.lead {
             return;
         }
-        let Some(tone) = self.phrase.motifs[now.motif_in_phrase()][now.step % MOTIF_STEPS] else {
+        let motif = &self.phrase.motifs[now.motif_in_phrase()];
+        let motif_step = now.step % MOTIF_STEPS;
+        let Some(tone) = motif[motif_step] else {
             return;
         };
         let scale_pitch = self.track.key + pentatonic(tone.degree);
         let on_beat = now.step_in_bar % 4 == 0;
-        let settled = if on_beat { nearest_chord_tone(scale_pitch, self.track.key, self.chord(now)) } else { scale_pitch };
+        let is_last = motif[motif_step + 1..].iter().all(Option::is_none);
+        let is_peak = motif.iter().flatten().all(|note| note.degree <= tone.degree);
+        let settled = if on_beat || is_last { nearest_chord_tone(scale_pitch, self.track.key, self.chord(now)) } else { scale_pitch };
         let volume = match self.track.style {
             Style::Atmospheric => 0.085,
             Style::Smooth => 0.115,
+        } * match (is_peak, on_beat) {
+            (true, _) => 1.2,
+            (false, true) => 1.0,
+            (false, false) => 0.75,
         };
         self.play_with_echoes(
             Note {
@@ -367,9 +378,9 @@ impl Track {
             reese: atmospheric && rng.chance(0.5),
             comping: rng.pick(COMPING_PATTERNS),
             arpeggio: rng.pick(ARPEGGIO_PATTERNS),
-            theme: compose_motif(rng, atmospheric),
-            answer_shift: rng.pick(&[-1, 1, 2]),
-            answer_cut: rng.pick(&[16, 24, MOTIF_STEPS]),
+            theme: compose_motif(melody_rng, atmospheric),
+            answer_shift: melody_rng.pick(&[-1, 1, 2]),
+            answer_cut: melody_rng.pick(&[16, 24, MOTIF_STEPS]),
         };
         track.vary_break(rng);
         track
@@ -458,14 +469,15 @@ fn compose_role(rng: &mut Rng, role: MotifRole, track: &Track) -> Motif {
     match role {
         MotifRole::Theme => track.theme,
         MotifRole::Answer => {
-            let mut answer = rewrite_ending(rng, transpose(track.theme, track.answer_shift));
+            let mut answer = transpose(track.theme, track.answer_shift);
             answer[track.answer_cut..].fill(None);
-            answer
+            descend_from_peak(rng, answer, TONIC_DEGREE)
         }
         MotifRole::Development => {
             let shift = rng.pick(&[-2, -1, 1, 2, 3]);
-            let ending = rewrite_ending(rng, transpose(track.theme, shift));
-            ornament(rng, ending)
+            let resting_degree = rng.pick(RESTING_DEGREES);
+            let varied = descend_from_peak(rng, transpose(track.theme, shift), resting_degree);
+            ornament(rng, varied)
         }
         MotifRole::Contrast => compose_motif(rng, track.style == Style::Atmospheric),
         MotifRole::Rest => [None; MOTIF_STEPS],
@@ -505,31 +517,46 @@ struct MotifNote {
 
 fn compose_motif(rng: &mut Rng, sparse: bool) -> Motif {
     let rhythm: &[(usize, usize)] = rng.pick(if sparse { SPARSE_RHYTHMS } else { FLOWING_RHYTHMS });
+    let start = 5 + rng.below(3) as i32;
+    let peak_note = 1 + rng.below(rhythm.len() - 2);
+    let peak = start + (2 + rng.below(3) as i32).min(MAX_DEGREES_PER_NOTE * peak_note as i32);
     let mut motif = [None; MOTIF_STEPS];
-    let mut degree = 5 + rng.below(4) as i32;
-    for &(step, length) in rhythm {
+    for (i, &(step, length)) in rhythm.iter().enumerate() {
+        let climb = (peak - start) as f32 * i as f32 / peak_note as f32;
+        let degree = match i {
+            0 => start,
+            _ if i < peak_note => (start + climb.round() as i32).min(peak - 1),
+            _ => peak,
+        };
         motif[step] = Some(MotifNote { degree, length });
-        degree = next_degree(rng, degree);
     }
-    motif
+    let resting_degree = rng.pick(RESTING_DEGREES);
+    descend_from_peak(rng, motif, resting_degree)
 }
 
-fn rewrite_ending(rng: &mut Rng, mut motif: Motif) -> Motif {
-    let ending = rng.pick(&[6, 8, 12]);
-    let mut degree = motif[..ending].iter().flatten().last().map_or(7, |note| note.degree);
-    for note in motif[ending..].iter_mut().flatten() {
-        degree = next_degree(rng, degree);
-        note.degree = degree;
+fn descend_from_peak(rng: &mut Rng, mut motif: Motif, resting_degree: i32) -> Motif {
+    let peak = motif.iter().flatten().map(|note| note.degree).max().unwrap_or(resting_degree);
+    let notes_after_peak = motif.iter().flatten().skip_while(|note| note.degree < peak).count().saturating_sub(1);
+    let furthest_fall = peak - MAX_DEGREES_PER_NOTE * notes_after_peak as i32;
+    let resting_degree = resting_degree.max(furthest_fall).min(peak - 1);
+    for (i, note) in motif.iter_mut().flatten().skip_while(|note| note.degree < peak).skip(1).enumerate() {
+        let fall = (peak - resting_degree) as f32 * (i + 1) as f32 / notes_after_peak as f32;
+        note.degree = if i + 1 == notes_after_peak {
+            resting_degree
+        } else {
+            (peak - fall.round() as i32 + rng.pick(&[0, 0, 1])).clamp(resting_degree, peak - 1)
+        };
     }
     motif
 }
 
 fn ornament(rng: &mut Rng, mut motif: Motif) -> Motif {
-    for step in 0..MOTIF_STEPS {
+    let last_step = motif.iter().rposition(Option::is_some).unwrap_or(0);
+    for step in 0..last_step {
         let Some(note) = motif[step] else { continue };
         if note.length >= 4 && rng.chance(0.5) {
             let first_half = note.length / 2;
-            let neighbour = next_degree(rng, note.degree);
+            let neighbour = clamp_degree(note.degree - 1);
             motif[step] = Some(MotifNote { length: first_half, ..note });
             motif[step + first_half] = Some(MotifNote { degree: neighbour, length: note.length - first_half });
         }
@@ -541,12 +568,8 @@ fn transpose(motif: Motif, degrees: i32) -> Motif {
     motif.map(|slot| slot.map(|note| MotifNote { degree: clamp_degree(note.degree + degrees), ..note }))
 }
 
-fn next_degree(rng: &mut Rng, degree: i32) -> i32 {
-    clamp_degree(degree + rng.pick(&[-2, -1, -1, 1, 1, 2]))
-}
-
 fn clamp_degree(degree: i32) -> i32 {
-    degree.clamp(5, 12)
+    degree.clamp(4, 12)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -691,6 +714,18 @@ mod tests {
                 }
             }
             assert!(distinct.len() >= 4, "seed {seed} has {} distinct motifs", distinct.len());
+        }
+    }
+
+    #[test]
+    fn composed_melodies_rise_to_a_peak_and_come_back_down() {
+        let mut rng = Rng::new(9);
+        for sparse in [true, false] {
+            for _ in 0..99 {
+                let degrees: Vec<i32> = compose_motif(&mut rng, sparse).iter().flatten().map(|note| note.degree).collect();
+                let peak = *degrees.iter().max().unwrap();
+                assert!(degrees[0] < peak && *degrees.last().unwrap() < peak, "{degrees:?}");
+            }
         }
     }
 }
