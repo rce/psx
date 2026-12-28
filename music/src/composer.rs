@@ -1,4 +1,5 @@
 use crate::bank::{Bank, Instrument, BREAK_BPM, BREAK_SLICES};
+use crate::filter::OPEN_CUTOFF_HZ;
 use crate::rng::Rng;
 use crate::spu::{Note, Spu};
 use crate::SAMPLE_RATE;
@@ -10,6 +11,7 @@ const MOTIF_STEPS: usize = 32;
 const MOTIF_BARS: usize = MOTIF_STEPS / STEPS_PER_BAR;
 const MOTIFS_PER_PHRASE: usize = 4;
 const MELODY_SEED: u64 = 0x3E0;
+const SNARE_SLICE: usize = 2;
 const BASS_FILL_START: usize = 28;
 const TONIC_DEGREE: i32 = 5;
 const RESTING_DEGREES: &[i32] = &[TONIC_DEGREE, 6, 7, 8];
@@ -48,6 +50,16 @@ impl Composer {
         Composer { rng, melody_rng, track, phrase, step: 0 }
     }
 
+    pub fn filter_cutoff(&self) -> f32 {
+        let Some(now) = self.position_at(self.step) else {
+            return OPEN_CUTOFF_HZ;
+        };
+        let (from, to) = now.section.filter_sweep;
+        let steps_into_section = now.bar_in_section * STEPS_PER_BAR + now.step_in_bar;
+        let progress = steps_into_section as f32 / (now.section.bars * STEPS_PER_BAR) as f32;
+        from * (to / from).powf(progress)
+    }
+
     pub fn play_step(&mut self, spu: &mut Spu, bank: &Bank) {
         if self.step == self.track_steps() {
             self.track = Track::compose(&mut self.rng, &mut self.melody_rng);
@@ -66,6 +78,11 @@ impl Composer {
         self.play_keys(now, spu, bank);
         self.play_bass(now, spu, bank);
         self.play_lead(now, spu, bank);
+        if self.is_drop_fill(now) {
+            self.play_drop_fill(now, spu, bank);
+            self.step += 1;
+            return;
+        }
         match self.track.style {
             Style::Atmospheric => self.play_chopped_break(now, 0.62, spu, bank),
             Style::Smooth => {
@@ -260,7 +277,7 @@ impl Composer {
         }
         let eighth = now.step_in_bar / 2;
         let chop = self.track.chops[now.bar % PHRASE_BARS][eighth];
-        let pitch = 60.0 + 12.0 * (self.track.bpm / BREAK_BPM).log2();
+        let pitch = 60.0 + self.break_transpose();
         let gate = self.steps(2) / chop.repeats;
         for repeat in 0..chop.repeats {
             let swell = if chop.repeats > 1 { 0.55 + 0.45 * (repeat + 1) as f32 / chop.repeats as f32 } else { 1.0 };
@@ -275,6 +292,42 @@ impl Composer {
                 bank,
             );
         }
+    }
+
+    fn is_drop_fill(&self, now: Position) -> bool {
+        let section_end = now.step + STEPS_PER_BAR / 2;
+        now.step_in_bar >= STEPS_PER_BAR / 2
+            && now.section.drums != Drums::Full
+            && now.bar_in_section + 1 == now.section.bars
+            && self.position_at(section_end).is_some_and(|next| next.section.drums == Drums::Full)
+    }
+
+    fn play_drop_fill(&mut self, now: Position, spu: &mut Spu, bank: &Bank) {
+        const HITS_PER_EIGHTH: [usize; 4] = [1, 2, 3, 4];
+        if now.step % 2 == 1 {
+            return;
+        }
+        let eighth = (now.step_in_bar - STEPS_PER_BAR / 2) / 2;
+        let hits = HITS_PER_EIGHTH[eighth];
+        let gate = self.steps(2) / hits;
+        for hit in 0..hits {
+            let progress = (eighth as f32 + hit as f32 / hits as f32) / HITS_PER_EIGHTH.len() as f32;
+            let note = Note::new(self.track.break_sample, 60.0 + self.break_transpose(), 0.28 + 0.3 * progress, gate);
+            spu.play(
+                Note {
+                    start_offset: bank.break_slice_offset(self.track.break_sample, SNARE_SLICE),
+                    delay_frames: gate * hit,
+                    release_seconds: 0.006,
+                    reverb: 0.2,
+                    ..note
+                },
+                bank,
+            );
+        }
+    }
+
+    fn break_transpose(&self) -> f32 {
+        12.0 * (self.track.bpm / BREAK_BPM).log2()
     }
 
     fn play_drum_kit(&mut self, now: Position, spu: &mut Spu, bank: &Bank) {
@@ -317,7 +370,7 @@ impl Composer {
     fn position_at(&self, step: usize) -> Option<Position> {
         let bar = step / STEPS_PER_BAR;
         let mut section_start = 0;
-        for &section in &self.track.sections {
+        for &section in self.track.sections {
             if bar < section_start + section.bars {
                 return Some(Position { step, step_in_bar: step % STEPS_PER_BAR, bar, bar_in_section: bar - section_start, section });
             }
@@ -365,7 +418,7 @@ struct Track {
     key: i32,
     progression: &'static [Chord],
     contrasting_progression: &'static [Chord],
-    sections: [Section; 6],
+    sections: &'static [Section],
     break_sample: Instrument,
     chops: [[Chop; EIGHTHS_PER_BAR]; PHRASE_BARS],
     kicks: &'static [usize],
@@ -391,7 +444,7 @@ impl Track {
             key: 48 + rng.below(12) as i32,
             progression: progressions[main_progression],
             contrasting_progression: progressions[other_progression],
-            sections: arrangement(rng),
+            sections: rng.pick(LAYOUTS),
             break_sample: rng.pick(&[Instrument::BreakA, Instrument::BreakB]),
             chops: [[Chop::PLAIN; EIGHTHS_PER_BAR]; PHRASE_BARS],
             kicks: rng.pick(KICK_PATTERNS),
@@ -455,7 +508,7 @@ fn add_phrase_end_roll(rng: &mut Rng, chops: &mut [Chop; EIGHTHS_PER_BAR]) {
     let rise = rng.pick(&[0.0, 1.0, -1.5]);
     let roll_start = rng.pick(&[6, 7]);
     for (i, chop) in chops[roll_start..].iter_mut().enumerate() {
-        *chop = Chop { slice: 2, repeats: rng.pick(&[2, 3, 4]), transpose: rise * i as f32 };
+        *chop = Chop { slice: SNARE_SLICE, repeats: rng.pick(&[2, 3, 4]), transpose: rise * i as f32 };
     }
 }
 
@@ -618,20 +671,39 @@ struct Section {
     keys: bool,
     lead: bool,
     contrasting_harmony: bool,
+    filter_sweep: (f32, f32),
 }
 
-fn arrangement(rng: &mut Rng) -> [Section; 6] {
-    let section = |bars, drums, bass, pad, keys, lead| Section { bars, drums, bass, pad, keys, lead, contrasting_harmony: false };
-    let early_lead = rng.chance(0.4);
-    [
-        section(4, Drums::None, false, true, true, false),
-        section(8, Drums::Light, false, true, true, early_lead),
-        section(16, Drums::Full, true, true, true, early_lead),
-        Section { contrasting_harmony: true, ..section(8, Drums::None, rng.chance(0.5), true, rng.chance(0.5), true) },
-        section(16, Drums::Full, true, true, true, true),
-        section(8, Drums::Light, false, true, rng.chance(0.5), false),
-    ]
-}
+const OPEN: f32 = OPEN_CUTOFF_HZ;
+
+const INTRO: Section = Section {
+    bars: 4,
+    drums: Drums::None,
+    bass: false,
+    pad: true,
+    keys: true,
+    lead: false,
+    contrasting_harmony: false,
+    filter_sweep: (1_600.0, 2_200.0),
+};
+const BUILD: Section = Section { bars: 8, drums: Drums::Light, filter_sweep: (2_200.0, OPEN), ..INTRO };
+const GROOVE: Section = Section { bars: 16, drums: Drums::Full, bass: true, filter_sweep: (OPEN, OPEN), ..INTRO };
+const SHORT_GROOVE: Section = Section { bars: 8, ..GROOVE };
+const SONG: Section = Section { lead: true, ..GROOVE };
+const STRIPPED: Section = Section { bars: 8, pad: false, keys: false, ..SONG };
+const CONTRASTING_SONG: Section = Section { bars: 8, contrasting_harmony: true, ..SONG };
+const BREAKDOWN: Section = Section { drums: Drums::None, bass: false, keys: false, ..CONTRASTING_SONG };
+const FLOATING_BREAKDOWN: Section = Section { bass: true, keys: true, ..BREAKDOWN };
+const RISE: Section = Section { bars: 4, filter_sweep: (600.0, OPEN), ..BUILD };
+const OUTRO: Section = Section { filter_sweep: (OPEN, 1_600.0), ..BUILD };
+
+const LAYOUTS: &[&[Section]] = &[
+    &[INTRO, BUILD, GROOVE, BREAKDOWN, SONG, OUTRO],
+    &[INTRO, BUILD, SONG, STRIPPED, FLOATING_BREAKDOWN, RISE, SONG, OUTRO],
+    &[INTRO, RISE, SHORT_GROOVE, SONG, BREAKDOWN, RISE, CONTRASTING_SONG, SONG, OUTRO],
+    &[INTRO, BUILD, SHORT_GROOVE, SONG, CONTRASTING_SONG, FLOATING_BREAKDOWN, SONG, OUTRO],
+    &[INTRO, BUILD, GROOVE, CONTRASTING_SONG, RISE, SONG, STRIPPED, OUTRO],
+];
 
 #[derive(Clone, Copy)]
 struct Chord {
