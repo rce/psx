@@ -10,4 +10,5 @@ pub mod library_screen;
 pub mod menu_music;
 pub mod png_image;
 pub mod renderer;
+pub mod search;
 pub mod text;

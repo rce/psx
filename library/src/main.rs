@@ -19,6 +19,7 @@ fn main() -> Result<(), String> {
     let video = sdl.video()?;
     let (mut window, _gl_context) = open_window(&video)?;
     window.raise();
+    video.text_input().start();
     sdl.mouse().show_cursor(false);
 
     let mut input = Input::new(sdl.game_controller()?);
@@ -44,11 +45,14 @@ fn main() -> Result<(), String> {
         for event in events.poll_iter() {
             input.handle(&event);
         }
-        if input.quit_requested() && closes_at.is_none() {
+        let quitting =
+            input.quit_requested() || (input.take_back_press() && !screen.cancel_search());
+        if quitting && closes_at.is_none() {
             let fade = music.as_mut().map_or(Duration::ZERO, MenuMusic::fade_out);
             closes_at = Some(Instant::now() + fade);
         }
         let navigation = input.navigation_steps(elapsed);
+        let search_edits = input.take_search_edits();
         let button_pressed = input.take_button_press();
 
         renderer.begin_frame(window.drawable_size())?;
@@ -70,6 +74,9 @@ fn main() -> Result<(), String> {
                 }
             }
         } else {
+            for edit in search_edits {
+                screen.edit_search(edit);
+            }
             for step in navigation {
                 screen.navigate(step);
             }

@@ -13,6 +13,7 @@ use crate::cover_art::Image;
 use crate::geometry::{Vertex, backdrop, disc, jewel_case, quad};
 use crate::input::Navigation;
 use crate::renderer::{Mesh, Renderer, Shading, Texture};
+use crate::search::{Search, SearchEdit};
 use crate::text::{GLYPH_SIZE, fit_title, font_atlas, layout_centred, layout_from};
 
 const ENTRANCE_SECONDS: f32 = 1.6;
@@ -24,6 +25,8 @@ const DIM: Vec3 = Vec3::new(0.62, 0.62, 0.72);
 const PRELOADED_NEIGHBOURS: i32 = 10;
 const PRELOADED_AFTER_SKIP: i32 = 3;
 const ARTWORK_APPEARS_SECONDS: f32 = 0.25;
+const SEARCH_TOP: f32 = 12.0;
+const SEARCH_PANEL: Vec3 = Vec3::new(0.05, 0.05, 0.08);
 const BUTTON_SIZE: Vec2 = Vec2::new(20.0, 12.0);
 const BUTTON_FACE: Vec3 = Vec3::new(0.62, 0.62, 0.66);
 const BUTTON_SHADE: Vec3 = Vec3::new(0.32, 0.32, 0.36);
@@ -42,6 +45,7 @@ pub struct LibraryScreen {
     loader: ArtworkLoader,
     wanted_artwork: Vec<usize>,
     artwork: HashMap<usize, ArtworkTextures>,
+    search: Option<Search>,
     previous_letter: LetterSkip,
     next_letter: LetterSkip,
     font: Texture,
@@ -60,6 +64,7 @@ impl LibraryScreen {
             loader: ArtworkLoader::start(&games),
             wanted_artwork: Vec::new(),
             artwork: HashMap::new(),
+            search: None,
             previous_letter: LetterSkip::find(&games, 0, -1),
             next_letter: LetterSkip::find(&games, 0, 1),
             font: upload(renderer, &font_atlas())?,
@@ -76,11 +81,62 @@ impl LibraryScreen {
 
     pub fn navigate(&mut self, navigation: Navigation) {
         let steps = match navigation {
-            Navigation::Browse(steps) => steps,
+            Navigation::Browse(steps) => {
+                if let Some(search) = &self.search {
+                    let next = search.step(self.carousel.selected(), steps);
+                    return self.show(next);
+                }
+                steps
+            }
             Navigation::SkipLetter(..0) => self.previous_letter.steps,
             Navigation::SkipLetter(_) => self.next_letter.steps,
         };
         self.carousel.browse(steps);
+        self.refresh_letter_skips();
+    }
+
+    pub fn edit_search(&mut self, edit: SearchEdit) {
+        match edit {
+            SearchEdit::Type(text) => {
+                if self.search.is_none() && text.trim().is_empty() {
+                    return;
+                }
+                let search = self
+                    .search
+                    .get_or_insert_with(|| Search::start(self.carousel.selected()));
+                let found = search.type_text(&text, &self.games);
+                self.show(found);
+            }
+            SearchEdit::Erase => {
+                if let Some(search) = &mut self.search {
+                    let found = search.erase(&self.games);
+                    let emptied = search.query.is_empty();
+                    self.show(found);
+                    if emptied {
+                        self.cancel_search();
+                    }
+                }
+            }
+            SearchEdit::Accept => self.search = None,
+        }
+    }
+
+    pub fn cancel_search(&mut self) -> bool {
+        let Some(search) = self.search.take() else {
+            return false;
+        };
+        self.show(Some(search.started_from));
+        true
+    }
+
+    fn show(&mut self, game: Option<usize>) {
+        if let Some(game) = game {
+            self.carousel.browse_to(game);
+            self.refresh_letter_skips();
+        }
+    }
+
+    fn refresh_letter_skips(&mut self) {
         let selected = self.carousel.selected();
         self.previous_letter = LetterSkip::find(&self.games, selected, -1);
         self.next_letter = LetterSkip::find(&self.games, selected, 1);
@@ -258,6 +314,31 @@ impl LibraryScreen {
         renderer.draw_once(&labels, &self.font, pixels, Shading::Flat);
         renderer.clear_depth();
         self.draw_letter_skips(renderer, pixels);
+        if let Some(search) = &self.search {
+            renderer.clear_depth();
+            self.draw_search(search, renderer, pixels);
+        }
+    }
+
+    fn draw_search(&self, search: &Search, renderer: &Renderer, pixels: Mat4) {
+        let centre = renderer.resolution().0 as f32 / 2.0;
+        let cursor = if self.seconds.fract() < 0.5 { "_" } else { " " };
+        let query = format!("Search: {}{cursor}", search.query);
+        let result = match search.position_of(self.carousel.selected()) {
+            Some(position) => format!("{} of {}", position + 1, search.matches.len()),
+            None => "No games found".to_string(),
+        };
+
+        let half_width = query.chars().count().max(16) as f32 * GLYPH_SIZE / 2.0 + 8.0;
+        let panel = rectangle(
+            vec2(centre - half_width, SEARCH_TOP),
+            vec2(centre + half_width, SEARCH_TOP + 32.0),
+            SEARCH_PANEL,
+        );
+        renderer.draw_once(&panel, &self.blank, pixels, Shading::Flat);
+        let mut writing = layout_centred(&query, centre, SEARCH_TOP + 6.0, 1.0, WHITE);
+        writing.extend(layout_centred(&result, centre, SEARCH_TOP + 18.0, 1.0, DIM));
+        renderer.draw_once(&writing, &self.font, pixels, Shading::Flat);
     }
 
     fn draw_letter_skips(&self, renderer: &Renderer, pixels: Mat4) {
@@ -330,24 +411,25 @@ impl LetterSkip {
 }
 
 fn shoulder_button(corner: Vec2) -> Vec<Vertex> {
-    let block = |from: Vec2, to: Vec2, colour: Vec3| {
-        let corners = [from, vec2(to.x, from.y), to, vec2(from.x, to.y)];
-        quad(
-            corners.map(|point| point.extend(0.0)),
-            Vec3::Z,
-            [Vec2::ZERO; 4],
-            [colour; 4],
-        )
-    };
     let end = corner + BUTTON_SIZE;
     let (across, down) = (Vec2::X, Vec2::Y);
     [
-        block(corner + across, end - across, BUTTON_SHADE),
-        block(corner + down, end - down, BUTTON_SHADE),
-        block(corner + across, end - across - down * 2.0, BUTTON_FACE),
-        block(corner + down, end - down * 3.0, BUTTON_FACE),
+        rectangle(corner + across, end - across, BUTTON_SHADE),
+        rectangle(corner + down, end - down, BUTTON_SHADE),
+        rectangle(corner + across, end - across - down * 2.0, BUTTON_FACE),
+        rectangle(corner + down, end - down * 3.0, BUTTON_FACE),
     ]
     .concat()
+}
+
+fn rectangle(from: Vec2, to: Vec2, colour: Vec3) -> [Vertex; 6] {
+    let corners = [from, vec2(to.x, from.y), to, vec2(from.x, to.y)];
+    quad(
+        corners.map(|point| point.extend(0.0)),
+        Vec3::Z,
+        [Vec2::ZERO; 4],
+        [colour; 4],
+    )
 }
 
 fn upload(renderer: &Renderer, image: &Image) -> Result<Texture, String> {

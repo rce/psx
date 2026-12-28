@@ -6,6 +6,7 @@ use sdl2::controller::{Axis, Button, GameController};
 use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
 
+use crate::search::SearchEdit;
 use Navigation::{Browse, SkipLetter};
 
 const REPEAT_DELAY: Duration = Duration::from_millis(400);
@@ -26,6 +27,8 @@ pub struct Input {
     stick: Option<Navigation>,
     quit: bool,
     button_pressed: bool,
+    back_pressed: bool,
+    search_edits: Vec<SearchEdit>,
 }
 
 impl Input {
@@ -37,6 +40,8 @@ impl Input {
             stick: None,
             quit: false,
             button_pressed: false,
+            back_pressed: false,
+            search_edits: Vec::new(),
         }
     }
 
@@ -46,6 +51,14 @@ impl Input {
 
     pub fn take_button_press(&mut self) -> bool {
         std::mem::take(&mut self.button_pressed)
+    }
+
+    pub fn take_back_press(&mut self) -> bool {
+        std::mem::take(&mut self.back_pressed)
+    }
+
+    pub fn take_search_edits(&mut self) -> Vec<SearchEdit> {
+        std::mem::take(&mut self.search_edits)
     }
 
     pub fn navigation_steps(&mut self, elapsed: Duration) -> Vec<Navigation> {
@@ -58,11 +71,24 @@ impl Input {
             Event::KeyDown { repeat: false, .. } | Event::ControllerButtonDown { .. }
         );
         match *event {
-            Event::Quit { .. }
-            | Event::KeyDown {
+            Event::Quit { .. } => self.quit = true,
+            Event::KeyDown {
                 keycode: Some(Keycode::Escape),
+                repeat: false,
                 ..
-            } => self.quit = true,
+            } => self.back_pressed = true,
+            Event::KeyDown {
+                keycode: Some(Keycode::Backspace),
+                ..
+            } => self.search_edits.push(SearchEdit::Erase),
+            Event::KeyDown {
+                keycode: Some(Keycode::Return | Keycode::KpEnter),
+                repeat: false,
+                ..
+            } => self.search_edits.push(SearchEdit::Accept),
+            Event::TextInput { ref text, .. } => {
+                self.search_edits.push(SearchEdit::Type(text.clone()));
+            }
             Event::KeyDown {
                 keycode: Some(key),
                 repeat: false,

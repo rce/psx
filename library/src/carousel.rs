@@ -44,6 +44,16 @@ impl Carousel {
         (self.selected as i32 + steps).rem_euclid(self.count as i32) as usize
     }
 
+    pub fn browse_to(&mut self, game: usize) {
+        let count = self.count as i32;
+        let forward = (game as i32 - self.selected as i32).rem_euclid(count);
+        self.browse(if forward > count / 2 {
+            forward - count
+        } else {
+            forward
+        });
+    }
+
     pub fn browse(&mut self, steps: i32) {
         let spin = steps.clamp(-LONGEST_SPIN, LONGEST_SPIN);
         self.selected = self.game_at(steps);
@@ -143,6 +153,14 @@ mod tests {
         assert_eq!(carousel.selected(), 7);
         carousel.browse(1);
         assert_eq!(carousel.selected(), 0);
+    }
+
+    #[test]
+    fn browsing_to_a_game_takes_the_shortest_way() {
+        let mut carousel = Carousel::new(8);
+        carousel.browse_to(7);
+        assert_eq!(carousel.selected(), 7);
+        assert_eq!(carousel.distance_travelled, 1.0);
     }
 
     #[test]
