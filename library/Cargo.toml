@@ -1,0 +1,13 @@
+[package]
+name = "library"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+font8x8 = { version = "0.3", default-features = false }
+glam = { version = "0.34", features = ["bytemuck"] }
+glow = "0.18"
+music = { path = "../music" }
+png = "0.18"
+sdl2 = "0.39"
