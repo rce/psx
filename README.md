@@ -27,10 +27,15 @@ the CHD, with the same name. The import lists the games that lack one.
 
 ## Playing
 
-Games can be played on the Pi. Press Cross or Start in the menu to play.
+Press Cross, Start or Enter in the menu to play. On a Mac this needs RetroArch:
+`brew install --cask retroarch-metal`.
 
-- Start + Select: back to the menu
-- Select + Down: emulator menu, for example to change discs under Disc Control
+- Start + Select, or Esc: back to the menu
+- Select + Down, or F1: emulator menu, for example to change discs under Disc
+  Control
+
+On a keyboard, the arrow keys move, Z is Cross, X is Circle, A is Square, S is
+Triangle, Enter is Start and right Shift is Select.
 
 The emulator has a built-in BIOS replacement. Some games need the real one: put
 a dump from your console in `bios/`, such as `scph5502.bin`, and deploy again.
