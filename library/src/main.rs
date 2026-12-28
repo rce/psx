@@ -46,6 +46,7 @@ fn choose_game(
     played: Option<usize>,
     can_play: impl Fn(&Game) -> bool,
 ) -> Result<Option<usize>, String> {
+    sdl2::hint::set("SDL_VIDEO_MAC_FULLSCREEN_SPACES", "0");
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
     let (mut window, _gl_context) = open_window(&video)?;
@@ -164,30 +165,20 @@ fn open_window(video: &VideoSubsystem) -> Result<(Window, GLContext), String> {
         gl.set_context_version(2, 1);
     }
 
-    let (width, height) = window_size(video)?;
-    let mut builder = video.window("PSX Library", width, height);
-    builder.opengl().allow_highdpi().position_centered();
-    if cfg!(target_os = "linux") {
-        builder.fullscreen_desktop();
-    } else {
-        builder.resizable();
-    }
-    let window = builder.build().map_err(|error| error.to_string())?;
+    let screen = video.desktop_display_mode(0)?;
+    let window = video
+        .window("PSX Library", screen.w as u32, screen.h as u32)
+        .opengl()
+        .allow_highdpi()
+        .fullscreen_desktop()
+        .build()
+        .map_err(|error| error.to_string())?;
 
     let context = window.gl_create_context()?;
     if let Err(error) = video.gl_set_swap_interval(1) {
         eprintln!("Failed to enable vsync: {error}");
     }
     Ok((window, context))
-}
-
-fn window_size(video: &VideoSubsystem) -> Result<(u32, u32), String> {
-    if cfg!(target_os = "linux") {
-        let screen = video.desktop_display_mode(0)?;
-        Ok((screen.w as u32, screen.h as u32))
-    } else {
-        Ok((960, 720))
-    }
 }
 
 fn load_gl(video: &VideoSubsystem) -> glow::Context {

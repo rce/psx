@@ -26,7 +26,6 @@ savestate_directory = "$SAVE_DIR/states"
 core_options_path = "$SAVE_DIR/core-options.cfg"
 input_remapping_directory = "$REMAPS_DIR"
 video_driver = "glcore"
-video_fullscreen = "false"
 audio_driver = "coreaudio"
 vrr_runloop_enable = "true"
 CONFIG
