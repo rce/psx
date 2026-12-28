@@ -1,5 +1,6 @@
 uniform sampler2D u_texture;
 uniform vec3 u_fog_colour;
+uniform float u_visibility;
 
 varying vec3 v_uv_affine;
 varying vec3 v_colour;
@@ -18,10 +19,10 @@ float bayer4(vec2 cell) {
 
 void main() {
     vec4 texel = texture2D(u_texture, v_uv_affine.xy / v_uv_affine.z);
-    if (texel.a < 0.5) {
+    float threshold = bayer4(mod(gl_FragCoord.xy, 4.0));
+    if (texel.a < 0.5 || u_visibility <= threshold) {
         discard;
     }
     vec3 colour = mix(min(texel.rgb * v_colour, 1.0), u_fog_colour, v_fog);
-    float threshold = bayer4(mod(gl_FragCoord.xy, 4.0));
     gl_FragColor = vec4(floor(colour * COLOUR_STEPS + threshold) / COLOUR_STEPS, 1.0);
 }

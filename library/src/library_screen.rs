@@ -1,19 +1,19 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f32::consts::TAU;
 use std::time::Duration;
 
 use glam::camera::rh::proj::opengl::{orthographic, perspective};
 use glam::camera::rh::view::look_at_mat4;
-use glam::{EulerRot, Mat4, Quat, Vec3, vec3};
+use glam::{EulerRot, Mat4, Quat, Vec2, Vec3, vec2, vec3};
 
 use crate::artwork_loader::{ArtworkLoader, LoadedArtwork};
-use crate::carousel::Carousel;
-use crate::catalog::{Game, steps_to_next_letter};
+use crate::carousel::{Carousel, LARGEST_CLOSED_RING, Placement};
+use crate::catalog::{Game, initial, steps_to_next_letter};
 use crate::cover_art::Image;
-use crate::geometry::{backdrop, disc, jewel_case};
+use crate::geometry::{Vertex, backdrop, disc, jewel_case, quad};
 use crate::input::Navigation;
 use crate::renderer::{Mesh, Renderer, Shading, Texture};
-use crate::text::{GLYPH_SIZE, fit_title, font_atlas, layout_centred};
+use crate::text::{GLYPH_SIZE, fit_title, font_atlas, layout_centred, layout_from};
 
 const ENTRANCE_SECONDS: f32 = 1.6;
 const ENTRANCE_SPIN: f32 = -4.0;
@@ -21,8 +21,14 @@ const LABELS_APPEAR: f32 = 0.6;
 const SCREEN_MARGIN: f32 = 16.0;
 const WHITE: Vec3 = Vec3::ONE;
 const DIM: Vec3 = Vec3::new(0.62, 0.62, 0.72);
-const MOST_CASES_ON_RING: usize = 10;
-const CASE_SPACING: f32 = 1.75;
+const PRELOADED_NEIGHBOURS: i32 = 10;
+const PRELOADED_AFTER_SKIP: i32 = 3;
+const ARTWORK_APPEARS_SECONDS: f32 = 0.25;
+const BUTTON_SIZE: Vec2 = Vec2::new(20.0, 12.0);
+const BUTTON_FACE: Vec3 = Vec3::new(0.62, 0.62, 0.66);
+const BUTTON_SHADE: Vec3 = Vec3::new(0.32, 0.32, 0.36);
+const BUTTON_INK: Vec3 = Vec3::new(0.10, 0.10, 0.12);
+const CASE_SPACING: f32 = 1.6;
 const SMALLEST_RING_RADIUS: f32 = 1.2;
 const FOG_BRIGHTNESS: f32 = 0.35;
 const DISC_TURNS_PER_SECOND: f32 = 0.35;
@@ -36,7 +42,8 @@ pub struct LibraryScreen {
     loader: ArtworkLoader,
     wanted_artwork: Vec<usize>,
     artwork: HashMap<usize, ArtworkTextures>,
-    missing_artwork: Texture,
+    previous_letter: LetterSkip,
+    next_letter: LetterSkip,
     font: Texture,
     blank: Texture,
     case_mesh: Mesh,
@@ -53,7 +60,8 @@ impl LibraryScreen {
             loader: ArtworkLoader::start(&games),
             wanted_artwork: Vec::new(),
             artwork: HashMap::new(),
-            missing_artwork: upload(renderer, &Image::blank())?,
+            previous_letter: LetterSkip::find(&games, 0, -1),
+            next_letter: LetterSkip::find(&games, 0, 1),
             font: upload(renderer, &font_atlas())?,
             blank: renderer.create_texture(1, 1, &[255; 4])?,
             case_mesh: renderer.create_mesh(&jewel_case())?,
@@ -69,17 +77,22 @@ impl LibraryScreen {
     pub fn navigate(&mut self, navigation: Navigation) {
         let steps = match navigation {
             Navigation::Browse(steps) => steps,
-            Navigation::SkipLetter(direction) => {
-                steps_to_next_letter(&self.games, self.carousel.selected(), direction)
-            }
+            Navigation::SkipLetter(..0) => self.previous_letter.steps,
+            Navigation::SkipLetter(_) => self.next_letter.steps,
         };
         self.carousel.browse(steps);
+        let selected = self.carousel.selected();
+        self.previous_letter = LetterSkip::find(&self.games, selected, -1);
+        self.next_letter = LetterSkip::find(&self.games, selected, 1);
     }
 
     pub fn update(&mut self, elapsed: Duration) {
         self.seconds += elapsed.as_secs_f32();
         self.entrance = (self.entrance + elapsed.as_secs_f32() / ENTRANCE_SECONDS).min(1.0);
         self.carousel.update(elapsed);
+        for textures in self.artwork.values_mut() {
+            textures.shown_for += elapsed.as_secs_f32();
+        }
         let accent = self.selected_game().accent;
         self.backdrop_colour = self
             .backdrop_colour
@@ -99,40 +112,48 @@ impl LibraryScreen {
     }
 
     pub fn load_artwork(&mut self, renderer: &Renderer) -> Result<(), String> {
-        let visible = self.visible_games();
+        let wanted = self.artwork_to_keep();
         let finished: Vec<LoadedArtwork> = self.loader.finished().collect();
         for LoadedArtwork { game, cover, disc } in finished {
-            if visible.contains(&game) && !self.artwork.contains_key(&game) {
+            if wanted.contains(&game) && !self.artwork.contains_key(&game) {
                 let textures = ArtworkTextures {
                     cover: upload(renderer, &cover)?,
                     disc: upload(renderer, &disc)?,
+                    shown_for: 0.0,
                 };
                 self.artwork.insert(game, textures);
             }
         }
-        for (_, textures) in self.artwork.extract_if(|game, _| !visible.contains(game)) {
+        for (_, textures) in self.artwork.extract_if(|game, _| !wanted.contains(game)) {
             renderer.delete_texture(textures.cover);
             renderer.delete_texture(textures.disc);
         }
-        if visible != self.wanted_artwork {
-            let missing = visible.iter().copied();
-            self.loader.want_only(
-                missing
-                    .filter(|game| !self.artwork.contains_key(game))
-                    .collect(),
-            );
-            self.wanted_artwork = visible;
+        if wanted != self.wanted_artwork {
+            let missing = wanted
+                .iter()
+                .copied()
+                .filter(|game| !self.artwork.contains_key(game));
+            self.loader.want_only(missing.collect());
+            self.wanted_artwork = wanted;
         }
         Ok(())
     }
 
-    fn visible_games(&self) -> Vec<usize> {
-        let distance = |game: &usize| self.carousel.offset_from_centre(*game).abs();
-        let mut visible: Vec<usize> = (0..self.games.len())
-            .filter(|game| self.scale_on_ring(self.carousel.offset_from_centre(*game)) > 0.0)
-            .collect();
-        visible.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
-        visible
+    fn artwork_to_keep(&self) -> Vec<usize> {
+        let around = |centre: i32, reach: i32| {
+            (0..=reach).flat_map(move |distance| [centre + distance, centre - distance])
+        };
+        let nearby = around(0, PRELOADED_NEIGHBOURS)
+            .chain(around(self.next_letter.steps, PRELOADED_AFTER_SKIP))
+            .chain(around(self.previous_letter.steps, PRELOADED_AFTER_SKIP))
+            .map(|steps| self.carousel.game_at(steps));
+        let passing_by = self.carousel.placements().into_iter().map(|case| case.game);
+
+        let mut seen = HashSet::new();
+        nearby
+            .chain(passing_by)
+            .filter(|game| seen.insert(*game))
+            .collect()
     }
 
     fn selected_game(&self) -> &Game {
@@ -150,23 +171,28 @@ impl LibraryScreen {
 
     fn draw_carousel(&self, renderer: &Renderer) {
         let camera = camera(renderer.aspect_ratio());
-        let shading = Shading::Lit {
-            fog: self.backdrop_colour * FOG_BRIGHTNESS,
-        };
-        for &game in &self.wanted_artwork {
-            let offset = self.carousel.offset_from_centre(game);
-            let scale = self.scale_on_ring(offset) * self.opened();
-            let (cover, print) = match self.artwork.get(&game) {
-                Some(textures) => (&textures.cover, &textures.disc),
-                None => (&self.missing_artwork, &self.missing_artwork),
+        let fog = self.backdrop_colour * FOG_BRIGHTNESS;
+        for Placement {
+            game,
+            offset,
+            visibility,
+        } in self.carousel.placements()
+        {
+            let Some(textures) = self.artwork.get(&game) else {
+                continue;
             };
-            let case = self.case_placement(offset) * Mat4::from_scale(Vec3::splat(scale));
-            renderer.draw(&self.case_mesh, cover, camera, case, shading);
+            let appeared = (textures.shown_for / ARTWORK_APPEARS_SECONDS).min(1.0);
+            let shading = Shading::Lit {
+                fog,
+                visibility: visibility * appeared,
+            };
+            let case = self.case_placement(offset) * Mat4::from_scale(Vec3::splat(self.opened()));
+            renderer.draw(&self.case_mesh, &textures.cover, camera, case, shading);
 
             let pulled_out = focus(offset);
             if pulled_out > 0.0 {
                 let disc = case * self.disc_placement(pulled_out);
-                renderer.draw(&self.disc_mesh, print, camera, disc, shading);
+                renderer.draw(&self.disc_mesh, &textures.disc, camera, disc, shading);
             }
         }
     }
@@ -176,15 +202,7 @@ impl LibraryScreen {
     }
 
     fn cases_on_ring(&self) -> f32 {
-        self.games.len().min(MOST_CASES_ON_RING) as f32
-    }
-
-    fn scale_on_ring(&self, offset: f32) -> f32 {
-        if self.games.len() <= MOST_CASES_ON_RING {
-            1.0
-        } else {
-            ((self.cases_on_ring() / 2.0 - offset.abs()) * 2.0).clamp(0.0, 1.0)
-        }
+        self.games.len().min(LARGEST_CLOSED_RING) as f32
     }
 
     fn case_placement(&self, offset: f32) -> Mat4 {
@@ -238,12 +256,98 @@ impl LibraryScreen {
         }
         let pixels = orthographic(0.0, width as f32, bottom, 0.0, -1.0, 1.0);
         renderer.draw_once(&labels, &self.font, pixels, Shading::Flat);
+        renderer.clear_depth();
+        self.draw_letter_skips(renderer, pixels);
+    }
+
+    fn draw_letter_skips(&self, renderer: &Renderer, pixels: Mat4) {
+        let (width, height) = renderer.resolution();
+        let top = height as f32 - 18.0 - BUTTON_SIZE.y;
+        let right = width as f32 - SCREEN_MARGIN;
+        let beside_button = BUTTON_SIZE.x + 6.0;
+
+        let mut buttons = Vec::new();
+        let mut writing = Vec::new();
+        for (skip, name, button_left, letter_left) in [
+            (
+                &self.previous_letter,
+                "L1",
+                SCREEN_MARGIN,
+                SCREEN_MARGIN + beside_button,
+            ),
+            (
+                &self.next_letter,
+                "R1",
+                right - BUTTON_SIZE.x,
+                right - beside_button - 2.0 * GLYPH_SIZE,
+            ),
+        ] {
+            if skip.steps != 0 {
+                let letter = skip.letter.to_string();
+                buttons.extend(shoulder_button(vec2(button_left, top)));
+                writing.extend(layout_from(
+                    name,
+                    button_left + 2.0,
+                    top + 2.0,
+                    1.0,
+                    BUTTON_INK,
+                ));
+                writing.extend(layout_from(
+                    &letter,
+                    letter_left + 1.0,
+                    top - 1.0,
+                    2.0,
+                    Vec3::ZERO,
+                ));
+                writing.extend(layout_from(&letter, letter_left, top - 2.0, 2.0, DIM));
+            }
+        }
+        renderer.draw_once(&buttons, &self.blank, pixels, Shading::Flat);
+        renderer.draw_once(&writing, &self.font, pixels, Shading::Flat);
     }
 }
 
 struct ArtworkTextures {
     cover: Texture,
     disc: Texture,
+    shown_for: f32,
+}
+
+struct LetterSkip {
+    steps: i32,
+    letter: char,
+}
+
+impl LetterSkip {
+    fn find(games: &[Game], selected: usize, direction: i32) -> Self {
+        let steps = steps_to_next_letter(games, selected, direction);
+        let landing = (selected as i32 + steps).rem_euclid(games.len() as i32) as usize;
+        Self {
+            steps,
+            letter: initial(&games[landing].title),
+        }
+    }
+}
+
+fn shoulder_button(corner: Vec2) -> Vec<Vertex> {
+    let block = |from: Vec2, to: Vec2, colour: Vec3| {
+        let corners = [from, vec2(to.x, from.y), to, vec2(from.x, to.y)];
+        quad(
+            corners.map(|point| point.extend(0.0)),
+            Vec3::Z,
+            [Vec2::ZERO; 4],
+            [colour; 4],
+        )
+    };
+    let end = corner + BUTTON_SIZE;
+    let (across, down) = (Vec2::X, Vec2::Y);
+    [
+        block(corner + across, end - across, BUTTON_SHADE),
+        block(corner + down, end - down, BUTTON_SHADE),
+        block(corner + across, end - across - down * 2.0, BUTTON_FACE),
+        block(corner + down, end - down * 3.0, BUTTON_FACE),
+    ]
+    .concat()
 }
 
 fn upload(renderer: &Renderer, image: &Image) -> Result<Texture, String> {

@@ -130,7 +130,7 @@ pub fn steps_to_next_letter(games: &[Game], selected: usize, direction: i32) -> 
         .unwrap_or(0)
 }
 
-fn initial(title: &str) -> char {
+pub fn initial(title: &str) -> char {
     let first = title.chars().next().unwrap_or(' ').to_ascii_uppercase();
     if first.is_ascii_alphabetic() {
         first

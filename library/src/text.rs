@@ -23,6 +23,11 @@ pub fn layout_centred(text: &str, centre: f32, top: f32, scale: f32, colour: Vec
         .collect()
 }
 
+pub fn layout_from(text: &str, left: f32, top: f32, scale: f32, colour: Vec3) -> Vec<Vertex> {
+    let width = text.chars().count() as f32 * GLYPH_SIZE * scale;
+    layout_centred(text, left + width / 2.0, top, scale, colour)
+}
+
 pub fn fit_title(title: &str, width: f32) -> (String, f32) {
     let length = title.chars().count();
     let fits = |scale: f32| length as f32 * GLYPH_SIZE * scale <= width;

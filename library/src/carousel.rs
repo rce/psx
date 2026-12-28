@@ -1,51 +1,116 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
-const APPROACH_SPEED: f32 = 9.0;
-const LONGEST_SPIN: f32 = 6.0;
+pub const LARGEST_CLOSED_RING: usize = 16;
+
+const APPROACH_SPEED: f32 = 7.0;
+const REACH: i32 = 6;
+const LONGEST_SPIN: i32 = 2 * REACH + 1;
+const FURTHEST_BEHIND: f32 = 1.5 * LONGEST_SPIN as f32;
+const DISSOLVE_BEGINS: f32 = 4.0;
+const DISSOLVE_ENDS: f32 = 6.5;
 
 pub struct Carousel {
     count: usize,
-    target: i32,
-    position: f32,
+    selected: usize,
+    distance_travelled: f32,
+    games_by_slot: BTreeMap<i32, usize>,
+}
+
+pub struct Placement {
+    pub game: usize,
+    pub offset: f32,
+    pub visibility: f32,
 }
 
 impl Carousel {
     pub fn new(count: usize) -> Self {
         assert!(count > 0, "a carousel needs at least one item");
-        Self {
+        let mut carousel = Self {
             count,
-            target: 0,
-            position: 0.0,
-        }
-    }
-
-    pub fn browse(&mut self, step: i32) {
-        self.target += step;
-        let target = self.target as f32;
-        self.position = self
-            .position
-            .clamp(target - LONGEST_SPIN, target + LONGEST_SPIN);
-    }
-
-    pub fn update(&mut self, elapsed: Duration) {
-        let remaining = self.target as f32 - self.position;
-        self.position += remaining * (1.0 - (-APPROACH_SPEED * elapsed.as_secs_f32()).exp());
-        self.unwind_full_turns();
+            selected: 0,
+            distance_travelled: 0.0,
+            games_by_slot: BTreeMap::new(),
+        };
+        carousel.fill_slots_in_reach();
+        carousel
     }
 
     pub fn selected(&self) -> usize {
-        self.target.rem_euclid(self.count as i32) as usize
+        self.selected
     }
 
-    pub fn offset_from_centre(&self, index: usize) -> f32 {
-        let half_turn = self.count as f32 / 2.0;
-        (index as f32 - self.position + half_turn).rem_euclid(self.count as f32) - half_turn
+    pub fn game_at(&self, steps: i32) -> usize {
+        (self.selected as i32 + steps).rem_euclid(self.count as i32) as usize
     }
 
-    fn unwind_full_turns(&mut self) {
-        let turns = self.target.div_euclid(self.count as i32);
-        self.target -= turns * self.count as i32;
-        self.position -= (turns * self.count as i32) as f32;
+    pub fn browse(&mut self, steps: i32) {
+        let spin = steps.clamp(-LONGEST_SPIN, LONGEST_SPIN);
+        self.selected = self.game_at(steps);
+        self.distance_travelled =
+            (self.distance_travelled - spin as f32).clamp(-FURTHEST_BEHIND, FURTHEST_BEHIND);
+        self.games_by_slot = std::mem::take(&mut self.games_by_slot)
+            .into_iter()
+            .map(|(slot, game)| (slot - spin, game))
+            .collect();
+        self.fill_slots_in_reach();
+    }
+
+    pub fn update(&mut self, elapsed: Duration) {
+        self.distance_travelled *= (-APPROACH_SPEED * elapsed.as_secs_f32()).exp();
+        let position = self.distance_travelled;
+        self.games_by_slot.retain(|slot, _| {
+            slot.abs() <= REACH || (*slot as f32 - position).abs() < DISSOLVE_ENDS
+        });
+    }
+
+    pub fn placements(&self) -> Vec<Placement> {
+        if self.is_closed_ring() {
+            self.whole_ring()
+        } else {
+            self.dissolving_ring()
+        }
+    }
+
+    fn is_closed_ring(&self) -> bool {
+        self.count <= LARGEST_CLOSED_RING
+    }
+
+    fn whole_ring(&self) -> Vec<Placement> {
+        let count = self.count as f32;
+        (0..self.count)
+            .map(|game| {
+                let steps = game as f32 - self.selected as f32 - self.distance_travelled;
+                Placement {
+                    game,
+                    offset: (steps + count / 2.0).rem_euclid(count) - count / 2.0,
+                    visibility: 1.0,
+                }
+            })
+            .collect()
+    }
+
+    fn dissolving_ring(&self) -> Vec<Placement> {
+        self.games_by_slot
+            .iter()
+            .map(|(slot, game)| {
+                let offset = *slot as f32 - self.distance_travelled;
+                let dissolved =
+                    (offset.abs() - DISSOLVE_BEGINS) / (DISSOLVE_ENDS - DISSOLVE_BEGINS);
+                Placement {
+                    game: *game,
+                    offset,
+                    visibility: 1.0 - dissolved.clamp(0.0, 1.0),
+                }
+            })
+            .filter(|placement| placement.visibility > 0.0)
+            .collect()
+    }
+
+    fn fill_slots_in_reach(&mut self) {
+        for slot in -REACH..=REACH {
+            self.games_by_slot.insert(slot, self.game_at(slot));
+        }
     }
 }
 
@@ -54,51 +119,90 @@ mod tests {
     use super::*;
 
     const LONG_ENOUGH_TO_SETTLE: Duration = Duration::from_secs(5);
+    const FRAME: Duration = Duration::from_millis(16);
 
-    #[test]
-    fn browsing_left_from_the_first_item_selects_the_last() {
-        let mut carousel = Carousel::new(8);
-        carousel.browse(-1);
-        assert_eq!(carousel.selected(), 7);
+    fn offset_of(carousel: &Carousel, game: usize) -> f32 {
+        let placements = carousel.placements();
+        let placement = placements.iter().find(|placement| placement.game == game);
+        placement.expect("the game is on the ring").offset
+    }
+
+    fn front(carousel: &Carousel) -> usize {
+        let placements = carousel.placements();
+        let distance = |placement: &&Placement| placement.offset.abs();
+        let nearest = placements
+            .iter()
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)));
+        nearest.unwrap().game
     }
 
     #[test]
-    fn browsing_right_from_the_last_item_selects_the_first() {
-        let mut carousel = Carousel::new(3);
-        for _ in 0..3 {
-            carousel.browse(1);
-        }
+    fn browsing_wraps_around_at_both_ends() {
+        let mut carousel = Carousel::new(8);
+        carousel.browse(-1);
+        assert_eq!(carousel.selected(), 7);
+        carousel.browse(1);
         assert_eq!(carousel.selected(), 0);
     }
 
     #[test]
     fn selected_item_settles_in_the_centre() {
-        let mut carousel = Carousel::new(8);
-        carousel.browse(-3);
-        carousel.update(LONG_ENOUGH_TO_SETTLE);
-        assert!(carousel.offset_from_centre(5).abs() < 0.001);
+        for count in [8, 1700] {
+            let mut carousel = Carousel::new(count);
+            carousel.browse(-3);
+            carousel.update(LONG_ENOUGH_TO_SETTLE);
+            assert!(offset_of(&carousel, count - 3).abs() < 0.001);
+        }
     }
 
     #[test]
-    fn wrapping_around_moves_only_one_step() {
-        let mut carousel = Carousel::new(8);
-        carousel.browse(-1);
-        carousel.update(Duration::ZERO);
-        assert!((carousel.offset_from_centre(7) + 1.0).abs() < 0.001);
+    fn small_libraries_form_a_closed_ring() {
+        let carousel = Carousel::new(8);
+        assert_eq!(carousel.placements().len(), 8);
+        assert_eq!(offset_of(&carousel, 1), 1.0);
+        assert_eq!(offset_of(&carousel, 7), -1.0);
     }
 
     #[test]
-    fn a_long_jump_spins_only_a_few_cases() {
+    fn a_long_jump_starts_from_the_same_cases() {
+        let mut carousel = Carousel::new(1700);
+        let shown = |carousel: &Carousel| -> Vec<usize> {
+            let placements = carousel.placements();
+            placements.iter().map(|placement| placement.game).collect()
+        };
+        let before = shown(&carousel);
+        carousel.browse(400);
+        assert_eq!(shown(&carousel), before);
+        assert_eq!(carousel.selected(), 400);
+    }
+
+    #[test]
+    fn a_long_jump_never_leaves_a_gap() {
+        for jump in [400, -400] {
+            let mut carousel = Carousel::new(1700);
+            carousel.browse(jump);
+            for _ in 0..200 {
+                carousel.update(FRAME);
+                let placements = carousel.placements();
+                assert!(placements.iter().any(|placement| placement.offset < -5.0));
+                assert!(placements.iter().any(|placement| placement.offset > 5.0));
+                assert!(
+                    placements
+                        .windows(2)
+                        .all(|pair| (pair[1].offset - pair[0].offset - 1.0).abs() < 0.001)
+                );
+            }
+            assert_eq!(front(&carousel), carousel.selected());
+        }
+    }
+
+    #[test]
+    fn neighbours_are_in_order_after_a_jump() {
         let mut carousel = Carousel::new(1700);
         carousel.browse(400);
-        assert_eq!(carousel.selected(), 400);
-        assert_eq!(carousel.offset_from_centre(400), LONGEST_SPIN);
-    }
-
-    #[test]
-    fn neighbours_sit_on_both_sides() {
-        let carousel = Carousel::new(8);
-        assert_eq!(carousel.offset_from_centre(1), 1.0);
-        assert_eq!(carousel.offset_from_centre(7), -1.0);
+        carousel.browse(-1);
+        carousel.update(LONG_ENOUGH_TO_SETTLE);
+        assert_eq!(offset_of(&carousel, 398).round(), -1.0);
+        assert_eq!(offset_of(&carousel, 394).round(), -5.0);
     }
 }

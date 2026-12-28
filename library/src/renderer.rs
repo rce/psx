@@ -32,7 +32,7 @@ pub struct Texture(glow::Texture);
 
 #[derive(Clone, Copy)]
 pub enum Shading {
-    Lit { fog: Vec3 },
+    Lit { fog: Vec3, visibility: f32 },
     Flat,
 }
 
@@ -186,6 +186,7 @@ struct SceneProgram {
     resolution: Option<glow::UniformLocation>,
     lit: Option<glow::UniformLocation>,
     fog_colour: Option<glow::UniformLocation>,
+    visibility: Option<glow::UniformLocation>,
 }
 
 impl SceneProgram {
@@ -203,6 +204,7 @@ impl SceneProgram {
             resolution: uniform("u_resolution"),
             lit: uniform("u_lit"),
             fog_colour: uniform("u_fog_colour"),
+            visibility: uniform("u_visibility"),
             program,
         })
     }
@@ -215,9 +217,9 @@ impl SceneProgram {
         model: Mat4,
         shading: Shading,
     ) {
-        let (lit, fog) = match shading {
-            Shading::Lit { fog } => (1.0, fog),
-            Shading::Flat => (0.0, Vec3::ZERO),
+        let (lit, fog, visibility) = match shading {
+            Shading::Lit { fog, visibility } => (1.0, fog, visibility),
+            Shading::Flat => (0.0, Vec3::ZERO, 1.0),
         };
         unsafe {
             gl.use_program(Some(self.program));
@@ -225,6 +227,7 @@ impl SceneProgram {
             gl.uniform_matrix_4_f32_slice(self.model.as_ref(), false, model.as_ref());
             gl.uniform_2_f32(self.resolution.as_ref(), width as f32, height as f32);
             gl.uniform_1_f32(self.lit.as_ref(), lit);
+            gl.uniform_1_f32(self.visibility.as_ref(), visibility);
             gl.uniform_3_f32(self.fog_colour.as_ref(), fog.x, fog.y, fog.z);
         }
     }

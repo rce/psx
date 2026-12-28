@@ -129,7 +129,10 @@ impl Intro {
                 Quat::from_euler(EulerRot::XYZ, 0.25, turn, 0.0),
                 vec3(0.0, 0.25, 0.0),
             );
-            let shading = Shading::Lit { fog: Vec3::ZERO };
+            let shading = Shading::Lit {
+                fog: Vec3::ZERO,
+                visibility: 1.0,
+            };
             renderer.draw(&self.paw, &self.blank, camera(renderer), placement, shading);
         }
         renderer.clear_depth();
