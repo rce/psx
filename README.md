@@ -33,6 +33,7 @@ Press Cross, Start or Enter in the menu to play. On a Mac this needs RetroArch:
 - Start + Select, or Esc: back to the menu
 - Select + Down, or F1: emulator menu, for example to change discs under Disc
   Control
+- Hold Space: speed up to three times
 
 On a keyboard, the arrow keys move, Z is Cross, X is Circle, A is Square, S is
 Triangle, Enter is Start and right Shift is Select.
