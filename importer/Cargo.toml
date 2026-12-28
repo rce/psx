@@ -1,0 +1,8 @@
+[package]
+name = "importer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+rayon = "1"
