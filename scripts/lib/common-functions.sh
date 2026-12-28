@@ -18,6 +18,16 @@ function require_env {
   fi
 }
 
+function find_game_library {
+  local library
+  for library in "$repo/game-library" "$repo/test-library"; do
+    if [[ -f "$library/games.tsv" ]]; then
+      echo "$library"
+      return
+    fi
+  done
+}
+
 function wait_for_port {
   local -r host="$1"
   local -r port="$2"

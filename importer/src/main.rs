@@ -1,6 +1,8 @@
 mod artwork;
+mod disc_image;
 mod metadata;
 mod naming;
+mod own_games;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -14,6 +16,11 @@ use rayon::prelude::*;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
+const USAGE: &str = "Usage:
+  importer test-library <artwork dir> <metadata file> <output dir>
+  importer serials <games dir>
+  importer own-games <games dir> <covers dir> <artwork dir> <metadata file> <output dir>";
+
 struct Artwork {
     name: String,
     cover: PathBuf,
@@ -22,23 +29,54 @@ struct Artwork {
 
 fn main() -> Result<()> {
     let arguments: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    let [artwork_dir, metadata_file, output_dir] = arguments.as_slice() else {
-        return Err("Usage: importer <artwork dir> <metadata file> <output dir>".into());
-    };
+    let (command, paths) = arguments.split_first().ok_or(USAGE)?;
+    match (command.to_str(), paths) {
+        (Some("test-library"), [artwork_dir, metadata_file, output_dir]) => {
+            import_test_library(artwork_dir, metadata_file, output_dir)
+        }
+        (Some("serials"), [games_dir]) => own_games::print_serials(games_dir),
+        (
+            Some("own-games"),
+            [
+                games_dir,
+                covers_dir,
+                artwork_dir,
+                metadata_file,
+                output_dir,
+            ],
+        ) => own_games::import(
+            games_dir,
+            covers_dir,
+            artwork_dir,
+            metadata_file,
+            output_dir,
+        ),
+        _ => Err(USAGE.into()),
+    }
+}
 
+fn import_test_library(artwork_dir: &Path, metadata_file: &Path, output_dir: &Path) -> Result<()> {
     let games = one_artwork_per_game(find_artwork(artwork_dir)?);
     let metadata = Metadata::parse(&fs::read_to_string(metadata_file)?);
 
-    fs::create_dir_all(output_dir.join("covers"))?;
-    fs::create_dir_all(output_dir.join("discs"))?;
-    let imported: Vec<Result<String>> = games
+    create_library_dirs(output_dir)?;
+    let imported = games
         .par_iter()
         .map(|artwork| {
             import_game(artwork, &metadata, output_dir)
                 .map_err(|error| format!("{}: {error}", artwork.name).into())
         })
         .collect();
+    write_game_list(imported, output_dir)
+}
 
+fn create_library_dirs(output_dir: &Path) -> Result<()> {
+    fs::create_dir_all(output_dir.join("covers"))?;
+    fs::create_dir_all(output_dir.join("discs"))?;
+    Ok(())
+}
+
+fn write_game_list(imported: Vec<Result<String>>, output_dir: &Path) -> Result<()> {
     let (rows, failures): (Vec<_>, Vec<_>) = imported.into_iter().partition(|game| game.is_ok());
     for failure in failures.iter().filter_map(|failure| failure.as_ref().err()) {
         eprintln!("Skipped {failure}");
@@ -88,16 +126,25 @@ fn import_game(artwork: &Artwork, metadata: &Metadata, output_dir: &Path) -> Res
     cover.save(output_dir.join("covers").join(&image_file))?;
     disc.save(output_dir.join("discs").join(&image_file))?;
 
-    let details = metadata.find(&artwork.name);
-    let [red, green, blue] = accent_colour(&cover);
-    Ok([
-        display_title(&artwork.name),
+    Ok(game_row(
+        &artwork.name,
+        metadata,
+        accent_colour(&cover),
+        &image_file,
+    ))
+}
+
+fn game_row(name: &str, metadata: &Metadata, accent: [u8; 3], image_file: &str) -> String {
+    let details = metadata.find(name);
+    let [red, green, blue] = accent;
+    [
+        display_title(name),
         details.year,
         details.genre,
         format!("{red:02x}{green:02x}{blue:02x}"),
-        image_file,
+        image_file.to_string(),
     ]
-    .join("\t"))
+    .join("\t")
 }
 
 fn images_by_name(directory: &Path) -> Result<BTreeMap<String, PathBuf>> {

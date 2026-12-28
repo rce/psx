@@ -3,6 +3,12 @@ use std::path::{Path, PathBuf};
 
 use glam::{Vec3, vec3};
 
+const STRAY_FURS: [Vec3; 3] = [
+    Vec3::new(0.95, 0.50, 0.15),
+    Vec3::new(0.80, 0.80, 0.82),
+    Vec3::new(0.25, 0.25, 0.30),
+];
+
 #[derive(Clone)]
 pub struct Game {
     pub title: String,
@@ -142,16 +148,32 @@ pub fn initial(title: &str) -> char {
 fn parse_game(row: &str, library_dir: &Path) -> Option<Game> {
     let [title, year, genre, accent, image_file] =
         row.split('\t').collect::<Vec<_>>().try_into().ok()?;
+    let accent = parse_colour(accent)?;
+    let artwork = if image_file.is_empty() {
+        Artwork::Drawn(cat_for(title, accent))
+    } else {
+        Artwork::Files {
+            cover: library_dir.join("covers").join(image_file),
+            disc: library_dir.join("discs").join(image_file),
+        }
+    };
     Some(Game {
         title: title.to_string(),
         year: year.to_string(),
         genre: genre.to_string(),
-        accent: parse_colour(accent)?,
-        artwork: Artwork::Files {
-            cover: library_dir.join("covers").join(image_file),
-            disc: library_dir.join("discs").join(image_file),
-        },
+        accent,
+        artwork,
     })
+}
+
+fn cat_for(title: &str, accent: Vec3) -> CatPortrait {
+    use CoverPattern::*;
+    let number = title.bytes().map(usize::from).sum::<usize>();
+    CatPortrait {
+        fur: STRAY_FURS[number % STRAY_FURS.len()],
+        accent,
+        pattern: [Sunburst, Stripes, Dots, Checkers][number % 4],
+    }
 }
 
 fn parse_colour(hex: &str) -> Option<Vec3> {
@@ -225,6 +247,16 @@ mod tests {
     fn numbers_and_symbols_share_a_group() {
         let games = games(&["007 Paws", "3 Kittens", "Azteclaw"]);
         assert_eq!(steps_to_next_letter(&games, 0, 1), 2);
+    }
+
+    #[test]
+    fn games_without_artwork_get_a_cat() {
+        let artwork = |row| parse_game(row, Path::new("/")).unwrap().artwork;
+        assert!(matches!(artwork("Meow\t\t\tff8000\t"), Artwork::Drawn(_)));
+        assert!(matches!(
+            artwork("Meow\t\t\tff8000\tcat.png"),
+            Artwork::Files { .. }
+        ));
     }
 
     #[test]

@@ -9,6 +9,7 @@ pub struct Details {
 }
 
 pub struct Metadata {
+    names_by_serial: HashMap<String, String>,
     by_game: HashMap<String, Details>,
     by_title: HashMap<String, Details>,
 }
@@ -16,6 +17,7 @@ pub struct Metadata {
 impl Metadata {
     pub fn parse(dat: &str) -> Self {
         let mut metadata = Self {
+            names_by_serial: HashMap::new(),
             by_game: HashMap::new(),
             by_title: HashMap::new(),
         };
@@ -23,6 +25,12 @@ impl Metadata {
             let Some(name) = field(entry, "name") else {
                 continue;
             };
+            if let Some(serial) = field(entry, "serial") {
+                metadata
+                    .names_by_serial
+                    .entry(serial.to_string())
+                    .or_insert(name.to_string());
+            }
             let details = Details {
                 year: field(entry, "releaseyear").unwrap_or_default().to_string(),
                 genre: field(entry, "genre").unwrap_or_default().to_string(),
@@ -34,6 +42,10 @@ impl Metadata {
             metadata.by_title.entry(title_key(name)).or_insert(details);
         }
         metadata
+    }
+
+    pub fn name_of(&self, serial: &str) -> Option<&str> {
+        self.names_by_serial.get(serial).map(String::as_str)
     }
 
     pub fn find(&self, name: &str) -> Details {
@@ -58,7 +70,14 @@ fn field<'a>(entry: &'a str, key: &str) -> Option<&'a str> {
 mod tests {
     use super::*;
 
-    const DAT: &str = "clrmamepro (\n)\n\ngame (\n\tname \"Tomb Clawer (Europe)\"\n\treleaseyear \"1997\"\n\tgenre \"Adventure\"\n)\n\ngame (\n\tname \"Tomb Clawer (USA)\"\n\treleaseyear \"1996\"\n\tgenre \"Adventure\"\n)\n";
+    const DAT: &str = "clrmamepro (\n)\n\ngame (\n\tname \"Tomb Clawer (Europe)\"\n\tserial \"SLES-00718\"\n\treleaseyear \"1997\"\n\tgenre \"Adventure\"\n)\n\ngame (\n\tname \"Tomb Clawer (USA)\"\n\treleaseyear \"1996\"\n\tgenre \"Adventure\"\n)\n";
+
+    #[test]
+    fn serials_lead_to_names() {
+        let metadata = Metadata::parse(DAT);
+        assert_eq!(metadata.name_of("SLES-00718"), Some("Tomb Clawer (Europe)"));
+        assert_eq!(metadata.name_of("SLES-99999"), None);
+    }
 
     #[test]
     fn prefers_the_same_region() {

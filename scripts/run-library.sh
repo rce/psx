@@ -6,16 +6,16 @@ function main {
   require_command cargo
   require_sdl2_on_macos
 
-  use_test_library_if_fetched
+  use_imported_library
 
   cd "$repo/library"
   cargo run --release
 }
 
-function use_test_library_if_fetched {
-  if [[ -f "$repo/test-library/games.tsv" ]]; then
-    export GAME_LIBRARY="$repo/test-library"
-  else
+function use_imported_library {
+  export GAME_LIBRARY="${GAME_LIBRARY:-$( find_game_library )}"
+  if [[ -z "$GAME_LIBRARY" ]]; then
+    unset GAME_LIBRARY
     info "Showing placeholder cats. Run scripts/fetch-test-library.sh for real artwork"
   fi
 }

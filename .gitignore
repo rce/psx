@@ -1,3 +1,5 @@
 target/
 /reference/
 /test-library/
+/rom/
+/game-library/

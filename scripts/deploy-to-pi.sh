@@ -23,8 +23,9 @@ function copy_to_pi {
   rsync -t "$repo/target/pi/release/library" "$host:$STAGING_DIR/launcher"
   rsync -t "$repo"/pi/*.sh "$repo/pi/psx-launcher.service" "$host:$STAGING_DIR/"
   rsync -t "$repo/scripts/lib/common-functions.sh" "$host:$STAGING_DIR/lib/"
-  if [[ -f "$repo/test-library/games.tsv" ]]; then
-    rsync -rt --delete --exclude source "$repo/test-library/" "$host:$STAGING_DIR/library/"
+  local -r library="$( find_game_library )"
+  if [[ -n "$library" ]]; then
+    rsync -rt --delete --exclude source "$library/" "$host:$STAGING_DIR/library/"
   fi
 }
 

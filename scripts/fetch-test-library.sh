@@ -63,7 +63,7 @@ function fetch_metadata {
 
 function import_library {
   cd "$repo/importer"
-  cargo run --release -- "$ARTWORK_DIR/library" "$METADATA_FILE" "$LIBRARY_DIR"
+  cargo run --release -- test-library "$ARTWORK_DIR/library" "$METADATA_FILE" "$LIBRARY_DIR"
 }
 
 main "$@"
