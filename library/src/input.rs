@@ -25,6 +25,7 @@ pub struct Input {
     navigation: HeldNavigation,
     stick: Option<Navigation>,
     quit: bool,
+    button_pressed: bool,
 }
 
 impl Input {
@@ -35,6 +36,7 @@ impl Input {
             navigation: HeldNavigation::default(),
             stick: None,
             quit: false,
+            button_pressed: false,
         }
     }
 
@@ -42,11 +44,19 @@ impl Input {
         self.quit
     }
 
+    pub fn take_button_press(&mut self) -> bool {
+        std::mem::take(&mut self.button_pressed)
+    }
+
     pub fn navigation_steps(&mut self, elapsed: Duration) -> Vec<Navigation> {
         self.navigation.take_steps(elapsed)
     }
 
     pub fn handle(&mut self, event: &Event) {
+        self.button_pressed |= matches!(
+            event,
+            Event::KeyDown { repeat: false, .. } | Event::ControllerButtonDown { .. }
+        );
         match *event {
             Event::Quit { .. }
             | Event::KeyDown {

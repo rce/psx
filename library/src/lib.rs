@@ -4,6 +4,8 @@ pub mod catalog;
 pub mod cover_art;
 pub mod geometry;
 pub mod input;
+pub mod intro;
+pub mod intro_sound;
 pub mod library_screen;
 pub mod menu_music;
 pub mod png_image;

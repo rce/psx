@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use library::catalog::{Game, load_games, placeholder_games};
 use library::input::Input;
+use library::intro::Intro;
 use library::library_screen::LibraryScreen;
 use library::menu_music::MenuMusic;
 use library::renderer::Renderer;
@@ -10,6 +11,7 @@ use sdl2::VideoSubsystem;
 use sdl2::video::{GLContext, GLProfile, Window};
 
 const GAME_LIBRARY_VARIABLE: &str = "GAME_LIBRARY";
+const INTRO_MARKER_VARIABLE: &str = "INTRO_PLAYED_MARKER";
 const LONGEST_FRAME: Duration = Duration::from_millis(100);
 
 fn main() -> Result<(), String> {
@@ -24,7 +26,12 @@ fn main() -> Result<(), String> {
     let mut renderer = Renderer::new(load_gl(&video), cfg!(target_os = "linux"))?;
     let mut screen = LibraryScreen::new(find_games()?, &renderer)?;
 
-    let mut music = MenuMusic::start(&sdl)
+    let mut intro = if intro_is_due() {
+        Some(Intro::new(&renderer)?)
+    } else {
+        None
+    };
+    let mut music = MenuMusic::start(&sdl, intro.is_some())
         .inspect_err(|error| eprintln!("Failed to start music: {error}"))
         .ok();
 
@@ -41,13 +48,34 @@ fn main() -> Result<(), String> {
             let fade = music.as_mut().map_or(Duration::ZERO, MenuMusic::fade_out);
             closes_at = Some(Instant::now() + fade);
         }
-        for step in input.navigation_steps(elapsed) {
-            screen.navigate(step);
-        }
-        screen.update(elapsed);
+        let navigation = input.navigation_steps(elapsed);
+        let button_pressed = input.take_button_press();
 
         renderer.begin_frame(window.drawable_size())?;
-        screen.draw(&renderer)?;
+        if let Some(playing) = &mut intro {
+            if button_pressed {
+                playing.skip();
+                if let Some(music) = &mut music {
+                    music.skip_intro();
+                }
+            }
+            playing.update(elapsed);
+            playing.draw(&renderer);
+            screen.load_artwork(&renderer)?;
+            if playing.finished() {
+                intro = None;
+                screen.enter();
+                if let Some(music) = &mut music {
+                    music.finish_intro();
+                }
+            }
+        } else {
+            for step in navigation {
+                screen.navigate(step);
+            }
+            screen.update(elapsed);
+            screen.draw(&renderer)?;
+        }
         renderer.present();
         window.gl_swap_window();
     }
@@ -59,6 +87,17 @@ fn find_games() -> Result<Vec<Game>, String> {
         Some(library_dir) => load_games(Path::new(&library_dir)),
         None => Ok(placeholder_games()),
     }
+}
+
+fn intro_is_due() -> bool {
+    let Some(marker) = std::env::var_os(INTRO_MARKER_VARIABLE) else {
+        return true;
+    };
+    let already_played = Path::new(&marker).exists();
+    if !already_played && let Err(error) = std::fs::write(&marker, "") {
+        eprintln!("Failed to write intro marker: {error}");
+    }
+    !already_played
 }
 
 fn open_window(video: &VideoSubsystem) -> Result<(Window, GLContext), String> {

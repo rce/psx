@@ -15,6 +15,9 @@ use crate::input::Navigation;
 use crate::renderer::{Mesh, Renderer, Shading, Texture};
 use crate::text::{GLYPH_SIZE, fit_title, font_atlas, layout_centred};
 
+const ENTRANCE_SECONDS: f32 = 1.6;
+const ENTRANCE_SPIN: f32 = -4.0;
+const LABELS_APPEAR: f32 = 0.6;
 const SCREEN_MARGIN: f32 = 16.0;
 const WHITE: Vec3 = Vec3::ONE;
 const DIM: Vec3 = Vec3::new(0.62, 0.62, 0.72);
@@ -29,6 +32,7 @@ pub struct LibraryScreen {
     carousel: Carousel,
     backdrop_colour: Vec3,
     seconds: f32,
+    entrance: f32,
     loader: ArtworkLoader,
     wanted_artwork: Vec<usize>,
     artwork: HashMap<usize, ArtworkTextures>,
@@ -45,6 +49,7 @@ impl LibraryScreen {
             carousel: Carousel::new(games.len()),
             backdrop_colour: Vec3::ZERO,
             seconds: 0.0,
+            entrance: 1.0,
             loader: ArtworkLoader::start(&games),
             wanted_artwork: Vec::new(),
             artwork: HashMap::new(),
@@ -55,6 +60,10 @@ impl LibraryScreen {
             disc_mesh: renderer.create_mesh(&disc())?,
             games,
         })
+    }
+
+    pub fn enter(&mut self) {
+        self.entrance = 0.0;
     }
 
     pub fn navigate(&mut self, navigation: Navigation) {
@@ -69,6 +78,7 @@ impl LibraryScreen {
 
     pub fn update(&mut self, elapsed: Duration) {
         self.seconds += elapsed.as_secs_f32();
+        self.entrance = (self.entrance + elapsed.as_secs_f32() / ENTRANCE_SECONDS).min(1.0);
         self.carousel.update(elapsed);
         let accent = self.selected_game().accent;
         self.backdrop_colour = self
@@ -82,11 +92,13 @@ impl LibraryScreen {
         renderer.clear_depth();
         self.draw_carousel(renderer);
         renderer.clear_depth();
-        self.draw_labels(renderer);
+        if self.entrance >= LABELS_APPEAR {
+            self.draw_labels(renderer);
+        }
         Ok(())
     }
 
-    fn load_artwork(&mut self, renderer: &Renderer) -> Result<(), String> {
+    pub fn load_artwork(&mut self, renderer: &Renderer) -> Result<(), String> {
         let visible = self.visible_games();
         let finished: Vec<LoadedArtwork> = self.loader.finished().collect();
         for LoadedArtwork { game, cover, disc } in finished {
@@ -143,7 +155,7 @@ impl LibraryScreen {
         };
         for &game in &self.wanted_artwork {
             let offset = self.carousel.offset_from_centre(game);
-            let scale = self.scale_on_ring(offset);
+            let scale = self.scale_on_ring(offset) * self.opened();
             let (cover, print) = match self.artwork.get(&game) {
                 Some(textures) => (&textures.cover, &textures.disc),
                 None => (&self.missing_artwork, &self.missing_artwork),
@@ -157,6 +169,10 @@ impl LibraryScreen {
                 renderer.draw(&self.disc_mesh, print, camera, disc, shading);
             }
         }
+    }
+
+    fn opened(&self) -> f32 {
+        1.0 - (1.0 - self.entrance).powi(3)
     }
 
     fn cases_on_ring(&self) -> f32 {
@@ -173,9 +189,11 @@ impl LibraryScreen {
 
     fn case_placement(&self, offset: f32) -> Mat4 {
         let focus = focus(offset);
-        let angle = offset / self.cases_on_ring() * TAU;
+        let still_closed = 1.0 - self.opened();
+        let angle = offset / self.cases_on_ring() * TAU + still_closed * ENTRANCE_SPIN;
         let radius = (self.cases_on_ring() * CASE_SPACING / TAU).max(SMALLEST_RING_RADIUS);
-        let on_ring = vec3(angle.sin(), 0.0, angle.cos() - 1.0) * radius;
+        let on_ring =
+            vec3(angle.sin(), 0.0, angle.cos()) * radius * self.opened() - Vec3::Z * radius;
         let towards_viewer = vec3(-0.22, 0.1 + (self.seconds * 1.6).sin() * 0.03, 0.5) * focus;
         let sway = 0.18 + (self.seconds * 0.9).sin() * 0.2;
         Mat4::from_rotation_translation(
