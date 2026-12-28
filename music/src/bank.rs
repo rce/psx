@@ -62,6 +62,11 @@ impl Bank {
     pub fn break_slice_offset(&self, instrument: Instrument, slice: usize) -> usize {
         self.get(instrument).end() * slice / BREAK_SLICES
     }
+
+    pub fn break_slice_has_kick(&self, instrument: Instrument, slice: usize) -> bool {
+        let slices: &[usize] = if instrument == Instrument::BreakA { &[0, 1, 5, 8, 9, 13] } else { &[0, 1, 4, 5, 8, 11, 13] };
+        slices.contains(&slice)
+    }
 }
 
 pub struct Sample {

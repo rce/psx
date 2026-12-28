@@ -139,8 +139,7 @@ impl Composer {
             Style::Smooth => 0.07,
         };
         let chord = self.chord(now);
-        for (i, tone) in chord.tones.iter().enumerate() {
-            let pitch = fold_into_octave(self.track.key + chord.root + tone, 55);
+        for (i, pitch) in voicing(self.track.key, chord, 55).into_iter().enumerate() {
             let pan = [-0.5, 0.3, -0.2, 0.5][i];
             spu.play(
                 Note {
@@ -168,7 +167,7 @@ impl Composer {
                 if let Some(index) = arpeggio.rhythm.iter().position(|&s| s == pattern_step) {
                     let tone = chord.tones[(index * arpeggio.stride + arpeggio.first_tone) % 4];
                     let pitch = fold_into_octave(self.track.key + chord.root + tone, arpeggio.lowest_pitch) as f32;
-                    self.play_with_echoes(Note { reverb: 0.5, autopan: 0.35, ..Note::new(Instrument::Rhodes, pitch, 0.21, self.steps(6)) }, spu, bank);
+                    self.play_with_echoes(now, Note { reverb: 0.5, autopan: 0.35, ..Note::new(Instrument::Rhodes, pitch, 0.21, self.steps(6)) }, spu, bank);
                 }
             }
             Style::Smooth => {
@@ -176,15 +175,14 @@ impl Composer {
                     return;
                 };
                 let accent = 0.125 + self.rng.unit() * 0.03;
-                for (i, tone) in chord.tones.iter().enumerate() {
-                    let pitch = fold_into_octave(self.track.key + chord.root + tone, 57) as f32;
+                for (i, pitch) in voicing(self.track.key, chord, 57).into_iter().enumerate() {
                     spu.play(
                         Note {
                             reverb: 0.3,
                             autopan: 0.4,
                             delay_frames: i * 180,
                             release_seconds: 0.18,
-                            ..Note::new(Instrument::Rhodes, pitch, accent, self.steps(length))
+                            ..Note::new(Instrument::Rhodes, pitch as f32, accent, self.steps(length))
                         },
                         bank,
                     );
@@ -201,7 +199,7 @@ impl Composer {
             return;
         };
         let gate = self.steps(length) * 9 / 10;
-        let note = Note { attack_seconds: 0.006, release_seconds: 0.07, ..Note::new(Instrument::Sub, pitch as f32, 0.31, gate) };
+        let note = Note { ducked: true, attack_seconds: 0.006, release_seconds: 0.07, ..Note::new(Instrument::Sub, pitch as f32, 0.31, gate) };
         spu.play(note, bank);
         if self.track.reese {
             spu.play(Note { instrument: Instrument::Reese, volume: 0.13, pan: 0.1, reverb: 0.1, ..note }, bank);
@@ -253,6 +251,7 @@ impl Composer {
             (false, false) => 0.75,
         };
         self.play_with_echoes(
+            now,
             Note {
                 pan: 0.15,
                 reverb: 0.5,
@@ -275,6 +274,7 @@ impl Composer {
         if now.step % 2 == 1 {
             return;
         }
+        let full = now.section.drums == Drums::Full;
         let eighth = now.step_in_bar / 2;
         let chop = self.track.chops[now.bar % PHRASE_BARS][eighth];
         let pitch = 60.0 + self.break_transpose();
@@ -287,6 +287,7 @@ impl Composer {
                     delay_frames: gate * repeat,
                     release_seconds: 0.006,
                     reverb: 0.10,
+                    ducks_bass: full && bank.break_slice_has_kick(self.track.break_sample, chop.slice),
                     ..Note::new(self.track.break_sample, pitch + chop.transpose, volume * swell, gate)
                 },
                 bank,
@@ -339,7 +340,7 @@ impl Composer {
         let ring_out = self.steps(6);
         let mut hit = |instrument, volume: f32, pan, reverb| {
             let note = Note::new(instrument, 60.0, volume, ring_out);
-            spu.play(Note { pan, reverb, delay_frames: swing, ..note }, bank);
+            spu.play(Note { pan, reverb, delay_frames: swing, ducks_bass: instrument == Instrument::Kick, ..note }, bank);
         };
         let full = now.section.drums == Drums::Full;
         if full && self.track.kicks.contains(&step) {
@@ -360,11 +361,22 @@ impl Composer {
         }
     }
 
-    fn play_with_echoes(&self, note: Note, spu: &mut Spu, bank: &Bank) {
+    fn play_with_echoes(&self, now: Position, note: Note, spu: &mut Spu, bank: &Bank) {
         for (echo, gain) in [1.0, 0.4, 0.17].into_iter().enumerate() {
+            if echo > 0 && self.clashes_later(now.step + 3 * echo, note) {
+                continue;
+            }
             let pan = if echo % 2 == 1 { -0.6 } else { note.pan };
             spu.play(Note { volume: note.volume * gain, pan, delay_frames: self.steps(3 * echo), ..note }, bank);
         }
+    }
+
+    fn clashes_later(&self, start: usize, note: Note) -> bool {
+        let end = start + note.gate_frames / self.step_frames() - 1;
+        [start, end].into_iter().filter_map(|step| self.position_at(step)).any(|then| {
+            let above_root = note.pitch as i32 - self.track.key - self.chord(then).root;
+            self.chord(then).tones.iter().chain(&[0]).any(|tone| (above_root - tone).rem_euclid(12) == 1)
+        })
     }
 
     fn position_at(&self, step: usize) -> Option<Position> {
@@ -801,6 +813,16 @@ fn nearest_chord_tone(pitch: i32, key: i32, chord: Chord) -> i32 {
     [0, -1, 1, -2, 2, -3, 3].into_iter().map(|offset| pitch + offset).find(|&p| is_chord_tone(p)).unwrap_or(pitch)
 }
 
+fn voicing(key: i32, chord: Chord, lowest: i32) -> [i32; 4] {
+    let mut pitches = chord.tones.map(|tone| fold_into_octave(key + chord.root + tone, lowest));
+    pitches.sort_unstable();
+    while pitches[1] - pitches[0] == 1 {
+        pitches[0] += 12;
+        pitches.sort_unstable();
+    }
+    pitches
+}
+
 fn fold_into_octave(pitch: i32, lowest: i32) -> i32 {
     lowest + (pitch - lowest).rem_euclid(12)
 }
@@ -834,6 +856,18 @@ mod tests {
                 let degrees: Vec<i32> = compose_motif(&mut rng, sparse).iter().flatten().map(|note| note.degree).collect();
                 let peak = *degrees.iter().max().unwrap();
                 assert!(degrees[0] < peak && *degrees.last().unwrap() < peak, "{degrees:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn voicings_never_have_a_semitone_at_the_bottom() {
+        for &progression in ATMOSPHERIC_PROGRESSIONS.iter().chain(SMOOTH_PROGRESSIONS) {
+            for &chord in progression {
+                for key in 48..60 {
+                    let pitches = voicing(key, chord, 55);
+                    assert!(pitches[1] - pitches[0] > 1, "{pitches:?}");
+                }
             }
         }
     }
