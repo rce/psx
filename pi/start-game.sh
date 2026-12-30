@@ -20,7 +20,7 @@ function write_display_config {
     refresh_rate="50"
   fi
   local width="0" height="0"
-  local -r resolution="$( cat /sys/class/drm/card*-HDMI-*/modes 2>/dev/null | head -n 1 )"
+  local -r resolution="$( cat /sys/class/drm/card*-*/modes 2>/dev/null | head -n 1 )"
   if [[ "$resolution" =~ ^([0-9]+)x([0-9]+)$ ]]; then
     width="${BASH_REMATCH[1]}"
     height="${BASH_REMATCH[2]}"

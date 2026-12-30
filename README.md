@@ -50,3 +50,15 @@ a dump from your console in `bios/`, such as `scph5502.bin`, and deploy again.
 
 Run the same command again to update the launcher and the games. Games removed
 from `rom/` are also removed from the Pi, but their saves are kept.
+
+## Trying the Pi setup on a Mac
+
+This installs Raspberry Pi OS and everything above in a QEMU virtual machine.
+It needs Docker, an Apple silicon Mac and `brew install qemu`.
+
+1. Run `./scripts/deploy-to-virtual-pi.sh`. Run it again to update.
+2. Run `./scripts/run-virtual-pi.sh`.
+
+The virtual machine doesn't show how fast a Pi 3 is, and it uses a generic
+Linux kernel and display instead of the Pi's own. Delete `target/virtual-pi` to
+start over.

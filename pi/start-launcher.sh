@@ -16,7 +16,7 @@ function main {
 }
 
 function wait_for_display {
-  until grep --quiet --line-regexp connected /sys/class/drm/card*-HDMI-*/status 2>/dev/null; do
+  until grep --quiet --line-regexp connected /sys/class/drm/card*-*/status 2>/dev/null; do
     sleep 0.1
   done
 }

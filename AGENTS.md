@@ -10,7 +10,11 @@
 - To run the real binary, build it with `scripts/build-for-pi.sh` and run it in
   a Debian Trixie container under Xvfb with `SDL_VIDEODRIVER=x11`. This also
   covers the OpenGL ES path that the Pi uses.
-- Always set `SDL_AUDIODRIVER=dummy`.
+- To check the whole Pi setup, use `scripts/deploy-to-virtual-pi.sh`, which is
+  headless. `scripts/run-virtual-pi.sh` opens a window, so instead call
+  `run_virtual_pi none -display none -qmp ...` from `scripts/lib/virtual-pi.sh`
+  and take screenshots with QMP's `screendump`.
+- Always set `SDL_AUDIODRIVER=dummy`, except in the virtual Pi.
 
 ## Checks before committing
 
