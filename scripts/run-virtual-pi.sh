@@ -9,7 +9,7 @@ function main {
   require_virtual_pi_stopped
   [[ -f "$VIRTUAL_PI_DIR/sdcard.img" ]] || fatal "Run ./scripts/deploy-to-virtual-pi.sh first. Aborting."
 
-  run_virtual_pi coreaudio -display cocoa,zoom-to-fit=on
+  run_virtual_pi coreaudio,out.buffer-count=2 -display cocoa,zoom-to-fit=on
 }
 
 main "$@"
