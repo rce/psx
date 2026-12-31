@@ -3,6 +3,8 @@
 A Raspberry Pi inside an original PlayStation case, booting straight into a
 PS1-styled game library.
 
+![Game library with Crash Team Racing selected](docs/library.png)
+
 - `library/`: the game library UI (Rust, SDL2, OpenGL ES 2.0)
 - `pi/`: Raspberry Pi 3 setup, installed by `scripts/deploy-to-pi.sh`
 - `importer/`: matches disc images with downloaded artwork and metadata
@@ -62,3 +64,16 @@ It needs Docker, an Apple silicon Mac and `brew install qemu`.
 The virtual machine doesn't show how fast a Pi 3 is, and it uses a generic
 Linux kernel and display instead of the Pi's own. Delete `target/virtual-pi` to
 start over.
+
+## Credits
+
+- [RetroArch](https://github.com/libretro/RetroArch) and
+  [PCSX-ReARMed](https://github.com/libretro/pcsx_rearmed) run the games
+- [PSX1G1B1C1D](https://github.com/UnluckyForSome/PSX1G1B1C1D) by
+  UnluckyForSome: box and disc art
+- [psx-covers](https://github.com/xlenore/psx-covers) by xlenore: covers matched
+  by serial number
+- [libretro-database](https://github.com/libretro/libretro-database): game names,
+  years and genres
+
+Game titles and cover art belong to their respective owners.
