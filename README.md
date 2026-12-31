@@ -1,7 +1,7 @@
 # psx
 
-A Raspberry Pi inside an original PlayStation case, booting straight into a
-PS1-styled game library.
+A project to replace broken PlayStation's internals with a Raspberry Pi that
+boots into a game library UI in era-honoring style. The games are run in RetroArch with the PCSX-ReARMed core.
 
 ![Game library with Crash Team Racing selected](docs/library.png)
 
